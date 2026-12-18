@@ -22,6 +22,9 @@
 #define MA_ARENA_NUM_BLOCKS 4096u
 #endif
 
+// Whether blocks are allocated with posix_memalign() rather than calloc()
+#define MA_IS_ALIGNED (MA_BLOCK_SIZE >= sizeof(void *) && MA_BLOCK_SIZE % sizeof(void *) == 0)
+
 #define MA_TYPE_NAME MA_CAT(MA_NAME, MonotonicArena)
 #define MA_BLOCK_TYPE_NAME MA_CAT(MA_NAME, MonotonicArenaBlock)
 
@@ -42,7 +45,10 @@ typedef struct MA_TYPE_NAME {
 
 static inline void
 MA_CAT(MA_NAME, _free_all)(MA_TYPE_NAME *self) {
-    for (size_t i = 0; i < self->count; i++) free(self->blocks[i].buf);
+    for (size_t i = 0; i < self->count; i++) {
+        if (MA_IS_ALIGNED) free_aligned(self->blocks[i].buf);
+        else free(self->blocks[i].buf);
+    }
     free(self->blocks);
     zero_at_ptr(self);
 }
@@ -55,7 +61,7 @@ MA_CAT(MA_NAME, _get)(MA_TYPE_NAME *self, size_t sz) {
         size_t count = self->count + 1;
         size_t block_sz = MAX(required_size, MA_ARENA_NUM_BLOCKS * MA_BLOCK_SIZE);
         void *chunk = NULL;
-        if (MA_BLOCK_SIZE >= sizeof(void *) && MA_BLOCK_SIZE % sizeof(void *) == 0) {
+        if (MA_IS_ALIGNED) {
             if (posix_memalign(&chunk, MA_BLOCK_SIZE, block_sz) != 0) chunk = NULL;
             else memset(chunk, 0, block_sz);
         } else chunk = calloc(1, block_sz);
@@ -64,7 +70,8 @@ MA_CAT(MA_NAME, _get)(MA_TYPE_NAME *self, size_t sz) {
             size_t capacity = MAX(8u, 2 * self->capacity);
             MA_BLOCK_TYPE_NAME *blocks = realloc(self->blocks, capacity * sizeof(MA_BLOCK_TYPE_NAME));
             if (!blocks) {
-                free(chunk);
+                if (MA_IS_ALIGNED) free_aligned(chunk);
+                else free(chunk);
                 return NULL;
             }
             self->allocated += (capacity - self->capacity) * sizeof(MA_BLOCK_TYPE_NAME);
@@ -82,6 +89,7 @@ MA_CAT(MA_NAME, _get)(MA_TYPE_NAME *self, size_t sz) {
 
 #undef MA_NAME
 #undef MA_BLOCK_SIZE
+#undef MA_IS_ALIGNED
 #undef MA_ARENA_NUM_BLOCKS
 #undef MA_TYPE_NAME
 #undef MA_BLOCK_TYPE_NAME

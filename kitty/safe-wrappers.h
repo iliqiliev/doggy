@@ -14,12 +14,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#ifndef _WIN32
 #include <sys/socket.h>
+#endif
 #include <sys/time.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
+#ifndef _WIN32
 static inline int
 safe_lockf(int fd, int function, off_t size) {
     while (true) {
@@ -107,6 +110,8 @@ safe_accept(int socket_fd, struct sockaddr *addr, socklen_t *addrlen) {
     }
 }
 
+#endif // _WIN32
+
 static inline int
 safe_mkstemp(char *template) {
     /* mkostemp() replaces the trailing X characters of the template in place.
@@ -133,6 +138,7 @@ safe_open(const char *path, int flags, mode_t mode) {
     }
 }
 
+#ifndef _WIN32
 static inline int
 safe_openat(int dirfd, const char *path, int flags, mode_t mode) {
     while (true) {
@@ -141,6 +147,8 @@ safe_openat(int dirfd, const char *path, int flags, mode_t mode) {
         return fd;
     }
 }
+
+#endif
 
 static inline FILE *
 safe_fopen(const char *path, const char *mode) {
@@ -151,6 +159,7 @@ safe_fopen(const char *path, const char *mode) {
     }
 }
 
+#ifndef _WIN32
 static inline int
 safe_shm_open(const char *path, int flags, mode_t mode) {
     while (true) {
@@ -159,6 +168,8 @@ safe_shm_open(const char *path, int flags, mode_t mode) {
         return fd;
     }
 }
+
+#endif
 
 static inline void
 safe_close(int fd, const char *file UNUSED, const int line UNUSED) {
@@ -217,6 +228,7 @@ safe_dup2(int a, int b) {
     return ret;
 }
 
+#ifndef _WIN32
 // Get the credentials of the process at the other end of the specified
 // connected UNIX socket. Note that these are the credentials the peer had when
 // it called connect()/bind() and the uid/gid are translated into the user
@@ -247,3 +259,4 @@ peer_credentials_are_available(int fd) {
     if (getsockname(fd, (struct sockaddr *)&addr, &sz) != 0) return true;
     return addr.ss_family == AF_UNIX;
 }
+#endif // _WIN32

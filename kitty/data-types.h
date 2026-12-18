@@ -21,6 +21,10 @@
 #include <locale.h>
 #include "glfw-wrapper.h"
 #include "banned.h"
+#ifndef _WIN32
+// Windows needs a different function to free memory from posix_memalign()
+#define free_aligned free
+#endif
 #ifdef __APPLE__
 #include <xlocale.h>
 #endif

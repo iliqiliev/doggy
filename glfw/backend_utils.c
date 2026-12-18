@@ -239,6 +239,7 @@ prepareForPoll(EventLoopData *eld, monotonic_t timeout) {
     return timeout;
 }
 
+#ifndef _WIN32 // which has no poll(), see win32_init.c
 static struct timespec
 calc_time(monotonic_t nsec) {
     struct timespec result;
@@ -283,6 +284,8 @@ drop_removed_watches(EventLoopData *eld) {
     eld->num_removed_watches = 0;
     update_fds(eld);
 }
+
+#endif
 
 unsigned
 dispatchTimers(EventLoopData *eld) {
@@ -347,6 +350,7 @@ dispatchTimers(EventLoopData *eld) {
     return num_dispatched;
 }
 
+#ifndef _WIN32
 static void
 drain_wakeup_fd(int fd, EventLoopData *eld) {
     static char drain_buf[64];
@@ -521,6 +525,8 @@ pollForEvents(EventLoopData *eld, monotonic_t timeout, watch_callback_func displ
     return read_ok;
 }
 
+#endif // _WIN32
+
 // Duplicate a UTF-8 encoded string
 // but cut it so that it has at most max_length bytes plus the null byte.
 // This does not take combining characters into account.
@@ -540,6 +546,7 @@ utf_8_strndup(const char *source, size_t max_length) {
     return result;
 }
 
+#ifndef _WIN32
 /*
  * Create a new, unique, anonymous file of the given size, and
  * return the file descriptor for it. The file descriptor is set
@@ -637,3 +644,4 @@ event_time_ns_to_monotonic(uint64_t time_ns) {
     if (time_ns > now_ns) return monotonic();
     return event_age_to_monotonic((monotonic_t)(now_ns - time_ns));
 }
+#endif // _WIN32

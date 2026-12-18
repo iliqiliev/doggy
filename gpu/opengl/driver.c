@@ -1207,10 +1207,17 @@ ensure_platform(Driver *d, GPUPlatform type) {
 #ifdef __APPLE__
         case GPU_PLATFORM_COCOA: p = nsgl_platform(&platform_host); break;
         case GPU_PLATFORM_X11:
+        case GPU_PLATFORM_WIN32:
         case GPU_PLATFORM_WAYLAND: break;
+#elif defined(_WIN32)
+        case GPU_PLATFORM_WIN32: p = wgl_platform(&platform_host); break;
+        case GPU_PLATFORM_X11:
+        case GPU_PLATFORM_WAYLAND:
+        case GPU_PLATFORM_COCOA: break;
 #else
         case GPU_PLATFORM_X11: p = glx_platform(&platform_host); break;
         case GPU_PLATFORM_WAYLAND: p = egl_platform(&platform_host); break;
+        case GPU_PLATFORM_WIN32:
         case GPU_PLATFORM_COCOA: break;
 #endif
     }

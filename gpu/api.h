@@ -128,6 +128,7 @@ typedef enum {
     GPU_PLATFORM_X11 = 1,
     GPU_PLATFORM_WAYLAND,
     GPU_PLATFORM_COCOA,
+    GPU_PLATFORM_WIN32,
 } GPUPlatform;
 
 // A native window, or just the native display connection when used with
@@ -137,7 +138,7 @@ typedef struct GPUNativeWindow {
     void *display;       // X11: Display*, Wayland: struct wl_display*, Cocoa: unused
     int screen;          // X11: the screen number, negative for the default screen, unused on other platforms
     uint64_t x11_window; // X11: the Window, unused on other platforms
-    void *handle;        // Wayland: struct wl_surface*, Cocoa: the NSView* to render into, unused on X11
+    void *handle;        // Wayland: struct wl_surface*, Cocoa: the NSView* to render into, Win32: the HWND, unused on X11
 } GPUNativeWindow;
 
 typedef struct GPUSurfaceConfig {

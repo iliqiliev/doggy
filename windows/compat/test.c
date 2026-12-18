@@ -1,0 +1,83 @@
+/*
+ * Tests for compat.c, build with make -C windows and run on Windows or in Wine
+ *
+ * Distributed under terms of the GPL3 license.
+ */
+
+#include "compat.h"
+#include "dlfcn.h"
+#include "sys/mman.h"
+
+static int failures = 0;
+#define check(x)                                                             \
+    if (!(x)) {                                                              \
+        failures++;                                                          \
+        printf("FAILED line %d: %s (errno: %d)\n", __LINE__, #x, errno);     \
+    }
+
+int
+main(void) {
+    char name[] = "compat-test-XXXXXX", buf[64] = {0};
+    int fd = mkostemp(name, O_CLOEXEC);
+    check(fd > -1);
+    check(strcmp(name, "compat-test-XXXXXX") != 0);
+    check(write(fd, "one\ntwo\n", 8) == 8); // no line ending translation
+    check(pread(fd, buf, sizeof(buf), 4) == 4 && memcmp(buf, "two\n", 4) == 0);
+    check(lseek(fd, 0, SEEK_CUR) == 8); // the position is unchanged
+    check(pread(fd, buf, sizeof(buf), 100) == 0);
+    check(pwrite(fd, "ONE", 3, 0) == 3);
+    check(lseek(fd, 0, SEEK_CUR) == 8);
+    check(fsync(fd) == 0);
+
+    char *m = mmap(NULL, 8, PROT_READ, MAP_PRIVATE, fd, 0);
+    check(m != MAP_FAILED && memcmp(m, "ONE\ntwo\n", 8) == 0);
+    check(munmap(m, 8) == 0);
+    m = mmap(NULL, 8, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    check(m != MAP_FAILED);
+    if (m != MAP_FAILED) {
+        m[0] = 'x'; // copy on write, must not reach the file
+        munmap(m, 8);
+    }
+    check(pread(fd, buf, 1, 0) == 1 && buf[0] == 'O');
+    close(fd);
+    check(mmap(NULL, 8, PROT_READ, MAP_PRIVATE, -1, 0) == MAP_FAILED);
+    unlink(name);
+
+    const size_t sz = 10 * 1024 * 1024;
+    m = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    check(m != MAP_FAILED && m[0] == 0 && m[sz - 1] == 0);
+    if (m != MAP_FAILED) {
+        memset(m, 1, sz);
+        check(munmap(m, sz) == 0);
+    }
+
+    void *p = NULL;
+    check(posix_memalign(&p, 64, 100) == 0 && ((uintptr_t)p % 64) == 0);
+    free_aligned(p);
+
+    check(setenv("KITTY_COMPAT", "a", 1) == 0 && strcmp(getenv("KITTY_COMPAT"), "a") == 0);
+    check(setenv("KITTY_COMPAT", "b", 0) == 0 && strcmp(getenv("KITTY_COMPAT"), "a") == 0);
+    check(unsetenv("KITTY_COMPAT") == 0 && !getenv("KITTY_COMPAT"));
+
+    char *s = strndup("abcdef", 3);
+    check(s && strcmp(s, "abc") == 0);
+    free(s);
+    check(*stpcpy(buf, "xyz") == 0 && strcmp(buf, "xyz") == 0);
+    const char *h = "aab-aabc";
+    check(memmem(h, 8, "aabc", 4) == h + 4 && !memmem(h, 8, "zz", 2) && memmem(h, 8, "bc", 2) == h + 6);
+    check(memrchr(h, 'a', 8) == h + 5 && !memrchr(h, 'z', 8));
+
+    locale_t c = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    check(c && strtod_l("1.5", NULL, c) == 1.5);
+    freelocale(c);
+
+    void *lib = dlopen("kernel32.dll", RTLD_NOW);
+    check(lib && dlsym(lib, "Sleep") && !dlsym(lib, "NoSuchFunction") && dlerror() && !dlerror());
+    check(!dlopen("no-such-library.dll", RTLD_NOW) && dlerror());
+    unsigned char r1[16] = {0}, r2[16] = {0};
+    arc4random_buf(r1, 16);
+    arc4random_buf(r2, 16);
+    check(memcmp(r1, r2, 16) != 0);
+    printf(failures ? "%d checks failed\n" : "compat: all checks passed\n", failures);
+    return failures ? 1 : 0;
+}

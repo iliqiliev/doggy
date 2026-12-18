@@ -1,0 +1,28 @@
+# Tools and tasks for working on the Windows port, which is cross compiled from
+# Linux. MinGW-w64 (with the UCRT runtime), pkg-config and make must come from
+# the system.
+
+[tools]
+go = "1.27.5"                              # the toolchain version in go.mod
+"github:shader-slang/slang" = "2026.14.1"  # the version in bypy/sources.json
+
+[tasks."windows:deps"]
+description = "Download the Windows builds of the libraries kitty uses and ConPTY"
+run = "python3 windows/fetch-deps.py"
+
+[tasks."windows:survey"]
+description = "Syntax check the C core of kitty for Windows"
+run = "windows/survey.sh"
+
+[tasks."windows:tools"]
+description = "Build the ConPTY probe and the tests for the compatibility layer"
+run = "make -C windows"
+
+[tasks."windows:probe"]
+description = "Package the ConPTY probe, to be run on Windows, as build/windows/conpty-probe.zip"
+depends = ["windows:deps"]
+run = "make -C windows probe"
+
+[tasks."linux:build"]
+description = "Build kitty for Linux, to check that the port does not break it"
+run = "./dev.sh build"

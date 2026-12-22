@@ -17,7 +17,9 @@
 #include "line.h"
 #include "charsets.h"
 #include "base64.h"
+#ifndef _WIN32
 #include <sys/socket.h>
+#endif
 #include <sys/types.h>
 #include <unistd.h>
 #include "cleanup.h"
@@ -26,7 +28,9 @@
 #include "wcswidth.h"
 #include "modes.h"
 #include <stddef.h>
+#ifndef _WIN32
 #include <termios.h>
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <locale.h>
@@ -353,6 +357,8 @@ pyset_iutf8(PyObject UNUSED *self, PyObject *args) {
     Py_RETURN_NONE;
 }
 
+#ifndef _WIN32
+// Windows has consoles, not ttys, and no POSIX shared memory
 static bool
 put_tty_in_raw_mode(int fd, const struct termios *termios_p, bool read_with_timeout, int optional_actions) {
     struct termios raw_termios = *termios_p;
@@ -450,6 +456,7 @@ py_shm_unlink(PyObject UNUSED *self, PyObject *args) {
     if (shm_unlink(name) != 0) return PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, PyTuple_GET_ITEM(args, 0));
     Py_RETURN_NONE;
 }
+#endif // _WIN32
 
 static PyObject *
 wcwidth_wrap(PyObject UNUSED *self, PyObject *chr) {
@@ -842,11 +849,13 @@ static PyMethodDef module_methods[] = {
     {"get_docs_ref_map", (PyCFunction)get_docs_ref_map, METH_NOARGS, ""},
     {"get_config_dir", (PyCFunction)py_get_config_dir, METH_NOARGS, ""},
     {"wcswidth", (PyCFunction)wcswidth_std, METH_O, ""},
-    {"open_tty", open_tty, METH_VARARGS, ""},
     {"makedirs", py_makedirs, METH_VARARGS, ""},
+#ifndef _WIN32
+    {"open_tty", open_tty, METH_VARARGS, ""},
     {"normal_tty", normal_tty, METH_VARARGS, ""},
     {"raw_tty", raw_tty, METH_VARARGS, ""},
     {"close_tty", close_tty, METH_VARARGS, ""},
+#endif
     {"set_iutf8_fd", (PyCFunction)pyset_iutf8, METH_VARARGS, ""},
     {"base64_encode", (PyCFunction)(void (*)(void))(pybase64_encode), METH_FASTCALL, ""},
     {"base64_encode_into", (PyCFunction)base64_encode_into, METH_VARARGS, ""},
@@ -859,8 +868,10 @@ static PyMethodDef module_methods[] = {
     {"stdin_stream_write", (PyCFunction)cm_stdin_stream_write, METH_VARARGS, ""},
     {"stdin_stream_close", (PyCFunction)cm_stdin_stream_close, METH_O, ""},
     {"locale_is_valid", (PyCFunction)locale_is_valid, METH_VARARGS, ""},
+#ifndef _WIN32
     {"shm_open", (PyCFunction)py_shm_open, METH_VARARGS, ""},
     {"shm_unlink", (PyCFunction)py_shm_unlink, METH_VARARGS, ""},
+#endif
     {"wrapped_kitten_names", (PyCFunction)wrapped_kittens, METH_NOARGS, ""},
     {"terminfo_data", (PyCFunction)py_terminfo_data, METH_NOARGS, ""},
     {"monotonic", (PyCFunction)py_monotonic, METH_NOARGS, ""},

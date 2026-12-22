@@ -3,7 +3,7 @@ CC = x86_64-w64-mingw32-gcc
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wno-cast-function-type -municode -D_WIN32_WINNT=0x0A00 -DNTDDI_VERSION=0x0A00000C
 OUT = ../build/windows
 
-all: $(OUT)/conpty-probe.exe $(OUT)/compat-test.exe $(OUT)/window-test.exe
+all: $(OUT)/conpty-probe.exe $(OUT)/compat-test.exe $(OUT)/win32-test.exe $(OUT)/window-test.exe
 
 $(OUT)/%.exe: %.c Makefile
 	mkdir -p $(OUT)
@@ -12,6 +12,10 @@ $(OUT)/%.exe: %.c Makefile
 $(OUT)/compat-test.exe: compat/test.c compat/compat.c $(wildcard compat/*.h compat/sys/*.h) Makefile
 	mkdir -p $(OUT)
 	$(CC) $(filter-out -municode,$(CFLAGS)) -D_FILE_OFFSET_BITS=64 -Icompat -static -o $@ compat/test.c compat/compat.c -lbcrypt
+
+$(OUT)/win32-test.exe: win32-test.c ../kitty/win32.c ../kitty/win32.h Makefile
+	mkdir -p $(OUT)
+	$(CC) $(filter-out -municode,$(CFLAGS)) -static -o $@ win32-test.c ../kitty/win32.c
 
 # Parts of kitty, compiled the same way as they will be for kitty itself. The
 # warnings about formats are because MinGW assumes printf() is from the old C runtime.

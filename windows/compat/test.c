@@ -55,6 +55,10 @@ main(void) {
     check(posix_memalign(&p, 64, 100) == 0 && ((uintptr_t)p % 64) == 0);
     free_aligned(p);
 
+    char *secret = malloc(64);
+    check(secret && mlock(secret, 64) == 0 && munlock(secret, 64) == 0);
+    free(secret);
+
     check(setenv("KITTY_COMPAT", "a", 1) == 0 && strcmp(getenv("KITTY_COMPAT"), "a") == 0);
     check(setenv("KITTY_COMPAT", "b", 0) == 0 && strcmp(getenv("KITTY_COMPAT"), "a") == 0);
     check(unsetenv("KITTY_COMPAT") == 0 && !getenv("KITTY_COMPAT"));

@@ -9,7 +9,9 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#ifndef _WIN32
 #include <pwd.h>
+#endif
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,8 +29,12 @@ ensure_home_path(void) {
     if (home) return;
     home = getenv("HOME");
     if (!home || !home[0]) {
+#ifdef _WIN32
+        home = getenv("USERPROFILE");
+#else
         struct passwd *pw = getpwuid(geteuid());
         if (pw) home = pw->pw_dir;
+#endif
     }
     if (!home || !home[0]) {
         fprintf(stderr, "Fatal error: Cannot determine home directory\n");
@@ -47,9 +53,14 @@ ensure_home_path(void) {
 
 static const char *
 home_path_for(const char *username) {
+#ifdef _WIN32
+    (void)username; // ~user is not expanded, as by Python on Windows
+    return NULL;
+#else
     struct passwd *pw = getpwnam(username);
     if (pw) return pw->pw_dir;
     return NULL;
+#endif
 }
 
 static void
@@ -59,7 +70,11 @@ expand_tilde(const char *path, char *ans, size_t ans_sz) {
         return;
     }
     const char *prefix = NULL, *sep = "";
+#ifdef _WIN32
+    if (path[1] == '/' || path[1] == '\\' || path[1] == '\0') {
+#else
     if (path[1] == '/' || path[1] == '\0') {
+#endif
         // If the path is "~" or "~/something", get the current user's home directory
         ensure_home_path();
         prefix = home;
@@ -124,6 +139,21 @@ clean_path(char *path) {
     return write_ptr - path - 1;
 }
 
+#ifdef _WIN32
+// The C runtime does the same as lexical_absolute_path() below, also for paths
+// with drive letters and backslashes, using the current directory of the drive
+static size_t
+lexical_absolute_path(const char *relative, char *output, size_t outsz) {
+    if (!_fullpath(output, relative[0] ? relative : ".", outsz)) {
+        fprintf(stderr, "Failed to make absolute path for: %s\n", relative);
+        exit(1);
+    }
+    size_t ans = strlen(output);
+    // remove trailing separators, except from the root of a drive
+    while (ans > 3 && output[ans - 1] == '\\') output[--ans] = 0;
+    return ans;
+}
+#else
 static size_t
 lexical_absolute_path(const char *relative, char *output, size_t outsz) {
     size_t rlen = strlen(relative);
@@ -159,6 +189,7 @@ lexical_absolute_path(const char *relative, char *output, size_t outsz) {
     }
     return ans;
 }
+#endif
 
 static bool
 makedirs_cleaned(char *path, int mode, struct stat *buffer) {
@@ -168,15 +199,25 @@ makedirs_cleaned(char *path, int mode, struct stat *buffer) {
         return false;
     }
     if (errno == ENOTDIR) return false;
-    char *p = strrchr(path, '/');
+#ifdef _WIN32
+    const char sep = '\\'; // the separator from lexical_absolute_path()
+    (void)mode;
+#define mkdir(path, mode) mkdir(path)
+#else
+    const char sep = '/';
+#endif
+    char *p = strrchr(path, sep);
     if (p && p > path) {
         p[0] = 0;
         bool parent_created = makedirs_cleaned(path, mode, buffer);
-        p[0] = '/';
+        p[0] = sep;
         if (!parent_created) return false;
     }
     // Now parent exists
     return mkdir(path, mode) == 0;
+#ifdef _WIN32
+#undef mkdir
+#endif
 }
 
 static bool
@@ -220,6 +261,16 @@ get_config_dir(char *output, size_t outputsz) {
     q = getenv("XDG_CONFIG_HOME");
     check_and_ret(q);
     check_and_ret("~/.config");
+#ifdef _WIN32
+    // XDG_CONFIG_DIRS is not used as its separator is part of paths with drive
+    // letters. The directory in ~/.config is used only if it has kitty.conf,
+    // as on Windows, configuration belongs in APPDATA.
+    q = getenv("APPDATA");
+    if (!q || !q[0]) q = "~/AppData/Roaming";
+    expand(q, buf2, sizeof(buf2));
+    safe_snprintf(output, outputsz, "%s\\kitty", buf2);
+    return makedirs(output, 0755);
+#endif
 #ifdef __APPLE__
     check_and_ret("~/Library/Preferences");
 #endif

@@ -28,6 +28,9 @@
 #include <zlib.h>
 #include <structmember.h>
 #include "png-reader.h"
+#ifdef _WIN32
+#include "win32.h"
+#endif
 PyTypeObject GraphicsManager_Type;
 
 #define MAX_IMAGE_DIMENSION 10000u
@@ -893,6 +896,7 @@ is_ok_to_read_image_fd(const char *path, int fd) {
 // Open the POSIX shared memory object name for reading. Where shared memory
 // objects are files, opening one must not block if it is a FIFO and the name
 // must not be able to refer to files outside the shared memory directory.
+#ifndef _WIN32
 static int
 open_shm_for_reading(const char *name) {
 #if defined(__OpenBSD__)
@@ -935,6 +939,13 @@ open_shm_for_reading(const char *name) {
     return safe_shm_open(name, flags, 0);
 #endif
 }
+#else
+static int
+open_shm_for_reading(const char *name UNUSED) { // not used, see load_image_data_from_file()
+    errno = ENOSYS;
+    return -1;
+}
+#endif // _WIN32
 
 // Read image data from a file or a POSIX shared memory object. The fd is
 // closed on all code paths, not just the successful one, otherwise a client
@@ -946,6 +957,23 @@ load_image_data_from_file(
     const bool is_shm = transmission_type == 's';
     int fd;
     *was_opened = false;
+#ifdef _WIN32
+    if (is_shm) {
+        // A named shared memory object, closed after reading, there is nothing to unlink
+        LoadData *ld = &self->currently_loading;
+        char *data;
+        size_t sz;
+        if (!win32_read_shared_memory(fname, g->data_offset, g->data_sz, max_to_read, &data, &sz)) {
+            FAIL_IMAGE_FILE("Failed to open shared memory for graphics transmission: %s with error: [%d] %s", fname, errno, strerror(errno));
+            return false;
+        }
+        free(ld->buf);
+        ld->buf = (uint8_t *)data;
+        ld->buf_capacity = sz;
+        ld->buf_used = sz;
+        return true;
+    }
+#endif
     if (is_shm) {
         // Names without a leading slash are allowed, as, for example, macOS
         // sandboxed applications can only use names of the form group-id/name
@@ -1022,7 +1050,10 @@ load_image_data(
                     if (global_state.boss) {
                         call_boss(safe_delete_temp_file, "s", fname);
                     } else unlink(fname);
-                } else if (transmission_type == 's') shm_unlink(fname);
+                }
+#ifndef _WIN32
+                else if (transmission_type == 's') shm_unlink(fname);
+#endif
             }
             load_data->loading_completed_successfully = ok;
             if (!ok) { // the error response has already been set
@@ -3748,6 +3779,9 @@ W(image_for_client_number) {
     return image_as_dict(self, img);
 }
 
+#ifndef _WIN32
+// Test helpers, Windows needs different ones, as named shared memory lasts only
+// while it is open and is not unlinked by kitty
 W(shm_write) {
     const char *name, *data;
     Py_ssize_t sz;
@@ -3789,6 +3823,7 @@ W(shm_unlink) {
     }
     Py_RETURN_NONE;
 }
+#endif // _WIN32
 
 PyObject *
 grman_render_data_as_python(GraphicsManager *self) {
@@ -3904,7 +3939,10 @@ pycreate_canvas(PyObject *self UNUSED, PyObject *args) {
 }
 
 static PyMethodDef module_methods[] = {
-    M(shm_write, METH_VARARGS), M(shm_unlink, METH_VARARGS), M(create_canvas, METH_VARARGS), {NULL, NULL, 0, NULL} /* Sentinel */
+#ifndef _WIN32
+    M(shm_write, METH_VARARGS), M(shm_unlink, METH_VARARGS),
+#endif
+    M(create_canvas, METH_VARARGS), {NULL, NULL, 0, NULL} /* Sentinel */
 };
 
 

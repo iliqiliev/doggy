@@ -205,6 +205,16 @@ munmap(void *addr, size_t length) {
     (void)length;
     return UnmapViewOfFile(addr) ? 0 : set_errno_from_last_error();
 }
+
+int
+mlock(const void *addr, size_t len) {
+    return VirtualLock((void *)addr, len) ? 0 : set_errno_from_last_error();
+}
+
+int
+munlock(const void *addr, size_t len) {
+    return VirtualUnlock((void *)addr, len) ? 0 : set_errno_from_last_error();
+}
 // }}}
 
 void

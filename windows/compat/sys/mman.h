@@ -19,3 +19,7 @@
 // Only supports mapping files and anonymous memory with a system chosen address
 void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);
 int munmap(void *addr, size_t length);
+// The pages stay locked in the working set of the process, as with mlock()
+// elsewhere, how much can be locked is limited by its minimum size
+int mlock(const void *addr, size_t len);
+int munlock(const void *addr, size_t len);

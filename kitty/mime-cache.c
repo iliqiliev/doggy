@@ -13,7 +13,8 @@
 #include "data-types.h"
 #include "monotonic.h"
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
+// shared-mime-info is only used on Linux and the BSDs
 
 static PyObject *
 mime_type_for_filename(PyObject *self UNUSED, PyObject *name UNUSED) {

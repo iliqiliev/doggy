@@ -5,6 +5,9 @@
 // Opens windows using the Win32 backend of GLFW, draws in them using the
 // OpenGL GPU driver and logs all the events received, to test both without the
 // rest of kitty. The log is printed and also saved as window-test.log.
+// Without a working OpenGL driver it falls back to software rendering, as kitty
+// does, using Mesa from a mesa folder next to it, see fetch-deps.py. Run it as
+// window-test.exe software to always use software rendering.
 
 #include "../glfw/internal.h"
 #include "../gpu/api.h"
@@ -35,6 +38,7 @@ static TestWindow windows[8];
 static unsigned window_count, total_opened;
 static const char *clipboard_text = "Copied from kitty: Здравей, 世界 🐱\nsecond line";
 static bool log_motion = true;
+static GPURendererKind renderer = GPU_RENDERER_HARDWARE;
 
 static void logmsg(const char *fmt, ...) __attribute__((format(gnu_printf, 1, 2)));
 
@@ -376,6 +380,38 @@ on_blink(unsigned long long id UNUSED, void *data UNUSED) {
 // }}}
 
 static void
+load_driver(void) {
+    const GPUDriverInitParams params = {
+        .debug_rendering = true, .log_error = log_error, .debug_print = log_debug, .fatal = fatal, .renderer = renderer};
+    char err[1024] = "";
+    if (!kitty_gpu_driver_load(KITTY_GPU_API_VERSION, &params, &gpu, &driver, err, sizeof(err))) fatal(err);
+    const GPUNativeWindow display = {.platform = GPU_PLATFORM_WIN32};
+    if (!gpu.connect(driver, &display)) fatal(gpu.last_error(driver));
+    logmsg("Using the %s renderer", renderer == GPU_RENDERER_SOFTWARE ? "software" : "hardware");
+}
+
+static void open_window(void);
+
+// As kitty does with the default value of the gpu_driver option: if the first
+// window cannot be rendered to with hardware, use software rendering. The
+// window is recreated as the pixel format of a window can be set only once.
+static void
+fail_first_window(TestWindow *w, const char *what) {
+    char msg[2048];
+    snprintf(msg, sizeof(msg), "Failed to %s: %s", what, gpu.last_error(driver));
+    if (pipeline || renderer == GPU_RENDERER_SOFTWARE) fatal(msg);
+    logmsg("%s, trying software rendering", msg);
+    if (w->surface) gpu.surface_destroy(driver, w->surface);
+    glfwDestroyWindow(w->handle);
+    gpu.release_native_resources(driver);
+    gpu.destroy(driver);
+    renderer = GPU_RENDERER_SOFTWARE;
+    load_driver();
+    total_opened--;
+    open_window();
+}
+
+static void
 open_window(void) {
     if (window_count >= arraysz(windows)) return;
     TestWindow w = {.number = ++total_opened, .needs_render = true};
@@ -386,13 +422,15 @@ open_window(void) {
     glfwGetFramebufferSize(w.handle, &w.width, &w.height);
     const GPUNativeWindow native = {.platform = GPU_PLATFORM_WIN32, .handle = glfwGetWin32Window(w.handle)};
     const GPUSurfaceConfig config = {.srgb = true, .swap_interval = 1};
-    if (!(w.surface = gpu.surface_create(driver, &native, &config, w.width, w.height))) fatal(gpu.last_error(driver));
-    if (!gpu.make_surface_current(driver, w.surface)) fatal(gpu.last_error(driver));
+    if (!(w.surface = gpu.surface_create(driver, &native, &config, w.width, w.height))) return fail_first_window(&w, "create a surface");
+    if (!gpu.make_surface_current(driver, w.surface)) return fail_first_window(&w, "make the surface current");
     if (!pipeline) {
-        if (!gpu.initialize(driver)) fatal(gpu.last_error(driver));
+        if (!gpu.initialize(driver)) return fail_first_window(&w, "initialize the GPU");
         GPUCapabilities caps;
         gpu.get_capabilities(driver, &caps);
         logmsg("OpenGL: %s, software: %d, srgb: %d, max texture size: %u", gpu.version_string(driver), caps.is_software, caps.supports_srgb_output, caps.max_texture_size);
+        // Set by the driver for software rendering, it must not be passed on to programs run by kitty
+        logmsg("GALLIUM_DRIVER after initialization: %s", getenv("GALLIUM_DRIVER") ? getenv("GALLIUM_DRIVER") : "(not set)");
         create_pipeline();
     }
     gpu.surface_set_swap_interval(driver, w.surface, config.swap_interval);
@@ -437,8 +475,9 @@ tick(void *data UNUSED) {
 }
 
 int
-main(void) {
+main(int argc, char **argv) {
     SetConsoleOutputCP(CP_UTF8);
+    if (argc > 1 && strcmp(argv[1], "software") == 0) renderer = GPU_RENDERER_SOFTWARE;
     log_file = fopen("window-test.log", "wb");
     glfwSetErrorCallback(on_glfw_error);
     bool occlusion;
@@ -454,12 +493,7 @@ main(void) {
         glfwGetMonitorContentScale(monitors[i], &scale, NULL);
         if (mode) logmsg("monitor: %s %dx%d %d Hz scale: %.2f", glfwGetMonitorName(monitors[i]), mode->width, mode->height, mode->refreshRate, scale);
     }
-    const GPUDriverInitParams params = {
-        .debug_rendering = true, .log_error = log_error, .debug_print = log_debug, .fatal = fatal, .renderer = GPU_RENDERER_ANY};
-    char err[1024] = "";
-    if (!kitty_gpu_driver_load(KITTY_GPU_API_VERSION, &params, &gpu, &driver, err, sizeof(err))) fatal(err);
-    const GPUNativeWindow display = {.platform = GPU_PLATFORM_WIN32};
-    if (!gpu.connect(driver, &display)) fatal(gpu.last_error(driver));
+    load_driver();
     logmsg("Keys: F2 new window, F3 copy, F4 paste, F5 next mouse cursor, F6 toggle logging of mouse movement, F11 fullscreen");
     glfwSetSystemColorThemeChangeCallback(on_color_scheme);
     glfwSetMonitorCallback(on_monitor);

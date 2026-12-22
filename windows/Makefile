@@ -29,9 +29,10 @@ $(OUT)/window-test.exe: window-test.c $(WINDOW_SOURCES) $(wildcard ../glfw/*.h .
 		-mno-ms-bitfields -D_FILE_OFFSET_BITS=64 -D_GLFW_WIN32 -include compat/compat.h -Icompat -I.. -I../glfw \
 		-static -o $@ window-test.c $(WINDOW_SOURCES) -lgdi32 -limm32 -ldwmapi -lbcrypt
 
+# With Mesa for software rendering, if fetch-deps.py mesa was run
 window-test: $(OUT)/window-test.exe
 	rm -f $(OUT)/window-test.zip
-	cd $(OUT) && python3 -m zipfile -c window-test.zip window-test.exe
+	cd $(OUT) && python3 -m zipfile -c window-test.zip window-test.exe $(if $(wildcard $(OUT)/mesa),mesa/)
 
 # Everything needed to run the probe on Windows, needs the files from fetch-deps.py
 probe: $(OUT)/conpty-probe.exe

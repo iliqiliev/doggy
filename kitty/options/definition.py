@@ -1637,9 +1637,10 @@ included in the build of kitty. The available drivers are: :code:`metal`
 
 The special value :code:`software` renders on the CPU, without a GPU, using
 the software renderers of the Mesa graphics library, lavapipe for Vulkan and
-llvmpipe for OpenGL, which must be installed. This is useful in virtual
+llvmpipe for OpenGL, which must be installed, except on Windows, where kitty
+comes with its own copy of Mesa. This is useful in virtual
 machines and on systems without a GPU or with broken GPU drivers, but is
-slow. It is available only on Linux and BSD. The other drivers skip
+slow. It is not available on macOS. The other drivers skip
 software renderers, so that a working GPU is always preferred, unless they
 are last in the list. Remove :code:`software` from the list to never use
 software rendering, or put it first to always use it. When software rendering

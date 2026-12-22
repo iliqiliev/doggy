@@ -4,10 +4,17 @@
 # Downloads the Windows builds of the libraries kitty needs, and everything they
 # depend on, from MSYS2 into build/windows/sysroot, for use when cross compiling.
 # Also downloads ConPTY into build/windows/conpty
+#
+# With the argument mesa, instead puts the DLLs of Mesa that its opengl32.dll
+# needs into build/windows/mesa, for software rendering on machines without
+# OpenGL drivers, such as virtual machines. The OpenGL driver of kitty looks for
+# them in a mesa folder next to the module it is in, see load_opengl32() in
+# gpu/opengl/wgl.c, so this is the folder window-test.exe uses.
 
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import urllib.request
@@ -83,11 +90,9 @@ def read_database() -> dict[str, dict[str, list[str]]]:
     return ans
 
 
-def main() -> None:
-    os.makedirs(cache, exist_ok=True)
-    db = read_database()
+def resolve(db: dict[str, dict[str, list[str]]], wanted: list[str]) -> dict[str, dict[str, list[str]]]:
     provides = {p.partition('=')[0]: name for name, d in db.items() for p in d.get('PROVIDES', ())}
-    queue, packages = [PREFIX + x for x in WANTED], {}
+    queue, packages = [PREFIX + x for x in wanted], {}
     while queue:
         name = queue.pop()
         for sep in '<>=':
@@ -100,13 +105,75 @@ def main() -> None:
             raise SystemExit(f'The package {name} was not found in MSYS2')
         packages[name] = db[name]
         queue.extend(db[name].get('DEPENDS', ()))
+    return packages
 
-    shutil.rmtree(sysroot, ignore_errors=True)
-    os.makedirs(sysroot)
+
+def install(packages: dict[str, dict[str, list[str]]], dest: str) -> None:
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
     for name, desc in sorted(packages.items()):
         filename, sha256 = desc['FILENAME'][0], desc['SHA256SUM'][0]
         path = cached_download(f'{MIRROR}/{filename}', filename, sha256)
-        subprocess.check_call(['tar', '-xf', path, '-C', sysroot, '--strip-components=1'])
+        subprocess.check_call(['tar', '-xf', path, '-C', dest, '--strip-components=1'])
+
+
+def pe_imports(path: str) -> list[str]:
+    # The names of the DLLs a PE file imports from
+    with open(path, 'rb') as f:
+        data = f.read()
+    pe = struct.unpack_from('<I', data, 0x3C)[0]
+    if data[pe : pe + 4] != b'PE\0\0':
+        raise ValueError(f'{path} is not a PE file')
+    num_sections, optional_header_size = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    optional_header = pe + 24
+    is_64bit = struct.unpack_from('<H', data, optional_header)[0] == 0x20B
+    import_table = struct.unpack_from('<I', data, optional_header + (112 if is_64bit else 96) + 8)[0]
+    sections = optional_header + optional_header_size
+
+    def offset(rva: int) -> int:
+        for i in range(num_sections):
+            virtual_size, virtual_address, raw_size, raw_offset = struct.unpack_from('<IIII', data, sections + 40 * i + 8)
+            if virtual_address <= rva < virtual_address + max(virtual_size, raw_size):
+                return rva - virtual_address + raw_offset
+        raise ValueError(f'{path} has an invalid address: {rva:#x}')
+
+    ans = []
+    if import_table:
+        pos = offset(import_table)
+        while name := struct.unpack_from('<I', data, pos + 12)[0]:
+            start = offset(name)
+            ans.append(data[start : data.index(b'\0', start)].decode())
+            pos += 20
+    return ans
+
+
+def install_mesa(db: dict[str, dict[str, list[str]]]) -> None:
+    tree, dest = os.path.join(base, 'mesa-packages'), os.path.join(base, 'mesa')
+    install(resolve(db, ['mesa']), tree)
+    bindir = os.path.join(tree, 'bin')
+    available = {x.lower(): x for x in os.listdir(bindir)}
+    needed, queue = set(), ['opengl32.dll']
+    while queue:
+        name = available.get(queue.pop().lower())
+        if name and name not in needed:  # the others are from Windows
+            needed.add(name)
+            queue.extend(pe_imports(os.path.join(bindir, name)))
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    for name in needed:
+        shutil.copy2(os.path.join(bindir, name), dest)
+    shutil.rmtree(tree)
+    size = sum(os.path.getsize(os.path.join(dest, x)) for x in needed)
+    print(f'Installed the {len(needed)} DLLs of Mesa, {size / 1e6:.0f} MB, into {dest}')
+
+
+def main() -> None:
+    os.makedirs(cache, exist_ok=True)
+    db = read_database()
+    if sys.argv[1:] == ['mesa']:
+        return install_mesa(db)
+    packages = resolve(db, WANTED)
+    install(packages, sysroot)
     path = cached_download(SIMDE_URL, f'simde-{SIMDE_VERSION}.tar.xz', SIMDE_SHA256)
     simde = os.path.join(sysroot, 'include', 'simde')
     os.makedirs(simde)

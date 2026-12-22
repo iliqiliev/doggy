@@ -14,8 +14,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #define WGL_DRAW_TO_WINDOW_ARB 0x2001
 #define WGL_ACCELERATION_ARB 0x2003
@@ -55,6 +57,12 @@ static struct {
     BOOL(WINAPI *MakeCurrent)(HDC, HGLRC);
     HDC(WINAPI *GetCurrentDC)(void);
     HGLRC(WINAPI *GetCurrentContext)(void);
+    // From gdi32, which passes them on to the opengl32.dll of the system, or
+    // from the opengl32.dll of Mesa when using it, see load_opengl32()
+    int(WINAPI *ChoosePixelFormat)(HDC, const PIXELFORMATDESCRIPTOR *);
+    int(WINAPI *DescribePixelFormat)(HDC, int, UINT, PIXELFORMATDESCRIPTOR *);
+    BOOL(WINAPI *SetPixelFormat)(HDC, int, const PIXELFORMATDESCRIPTOR *);
+    BOOL(WINAPI *SwapBuffers)(HDC);
 
     const char *(WINAPI *GetExtensionsStringARB)(HDC);
     BOOL(WINAPI *ChoosePixelFormatARB)(HDC, const int *, const FLOAT *, UINT, int *, UINT *);
@@ -97,8 +105,8 @@ load_extensions(void) {
     HDC dc = GetDC(window);
     HGLRC context = NULL;
     bool ok = false;
-    const int format = ChoosePixelFormat(dc, &legacy_format);
-    if (!format || !SetPixelFormat(dc, format, &legacy_format)) win_error("Failed to set the pixel format of the helper window");
+    const int format = wgl.ChoosePixelFormat(dc, &legacy_format);
+    if (!format || !wgl.SetPixelFormat(dc, format, &legacy_format)) win_error("Failed to set the pixel format of the helper window");
     else if (!(context = wgl.CreateContext(dc))) win_error("Failed to create a helper context");
     else {
         HDC old_dc = wgl.GetCurrentDC();
@@ -166,7 +174,7 @@ static bool
 set_pixel_format(HDC dc) {
     if (!wgl.pixel_format && !(wgl.pixel_format = choose_pixel_format(dc))) return false;
     PIXELFORMATDESCRIPTOR pfd;
-    if (!DescribePixelFormat(dc, wgl.pixel_format, sizeof(pfd), &pfd) || !SetPixelFormat(dc, wgl.pixel_format, &pfd)) {
+    if (!wgl.DescribePixelFormat(dc, wgl.pixel_format, sizeof(pfd), &pfd) || !wgl.SetPixelFormat(dc, wgl.pixel_format, &pfd)) {
         win_error("Failed to set the pixel format");
         return false;
     }
@@ -207,29 +215,79 @@ terminate(void) {
     memset(&wgl, 0, sizeof(wgl));
 }
 
+static void
+utf8_from_wide(const WCHAR *src, char *dest, int dest_sz) {
+    if (!WideCharToMultiByte(CP_UTF8, 0, src, -1, dest, dest_sz, NULL, NULL)) snprintf(dest, dest_sz, "(unknown)");
+}
+
+// The opengl32.dll of the system, or for software rendering the one of the
+// copy of Mesa in the mesa folder next to the module the OpenGL driver is in.
+// Both are loaded with their full path, so that a DLL with the same name in
+// the current folder or on PATH cannot be loaded instead.
+static HMODULE
+load_opengl32(bool *is_mesa) {
+    *is_mesa = host->renderer() == GPU_RENDERER_SOFTWARE;
+    if (!*is_mesa) {
+        HMODULE ans = LoadLibraryExW(L"opengl32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!ans) win_error("Failed to load opengl32.dll");
+        return ans;
+    }
+    static WCHAR path[MAX_PATH + 32];
+    HMODULE self = NULL;
+    DWORD n = 0;
+    if (GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)load_opengl32, &self))
+        n = GetModuleFileNameW(self, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) {
+        win_error("Failed to find the location of the OpenGL driver");
+        return NULL;
+    }
+    WCHAR *sep = wcsrchr(path, L'\\');
+    wcscpy(sep ? sep + 1 : path, L"mesa\\opengl32.dll");
+    // Mesa's own DLLs are in the same folder
+    HMODULE ans = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!ans) {
+        const DWORD err = GetLastError();
+        char upath[3 * (MAX_PATH + 32)];
+        utf8_from_wide(path, upath, sizeof(upath));
+        host->set_error("WGL: Failed to load Mesa for software rendering from %s, with Windows error code: %lu", upath, err);
+    }
+    return ans;
+}
+
 static bool
 initialize(void) {
     if (wgl.shared_context) return true;
-    if (!(wgl.opengl32 = LoadLibraryExW(L"opengl32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))) {
-        win_error("Failed to load opengl32.dll");
-        return false;
+    bool is_mesa;
+    if (!(wgl.opengl32 = load_opengl32(&is_mesa))) return false;
+    HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
+#define L(name, module, prefix)                                                        \
+    {                                                                                  \
+        FARPROC p = GetProcAddress(module, prefix #name);                              \
+        if (!p) {                                                                      \
+            win_error("Failed to load the function " prefix #name);                     \
+            terminate();                                                               \
+            return false;                                                              \
+        }                                                                              \
+        memcpy(&wgl.name, &p, sizeof(p));                                              \
     }
-#define L(name)                                                              \
-    {                                                                        \
-        FARPROC p = GetProcAddress(wgl.opengl32, "wgl" #name);               \
-        if (!p) {                                                            \
-            win_error("Failed to load the function wgl" #name);              \
-            terminate();                                                     \
-            return false;                                                    \
-        }                                                                    \
-        memcpy(&wgl.name, &p, sizeof(p));                                    \
+    L(CreateContext, wgl.opengl32, "wgl");
+    L(DeleteContext, wgl.opengl32, "wgl");
+    L(GetProcAddress, wgl.opengl32, "wgl");
+    L(MakeCurrent, wgl.opengl32, "wgl");
+    L(GetCurrentDC, wgl.opengl32, "wgl");
+    L(GetCurrentContext, wgl.opengl32, "wgl");
+    if (is_mesa) {
+        L(ChoosePixelFormat, wgl.opengl32, "wgl");
+        L(DescribePixelFormat, wgl.opengl32, "wgl");
+        L(SetPixelFormat, wgl.opengl32, "wgl");
+        L(SwapBuffers, wgl.opengl32, "wgl");
+    } else {
+        L(ChoosePixelFormat, gdi32, "");
+        L(DescribePixelFormat, gdi32, "");
+        L(SetPixelFormat, gdi32, "");
+        L(SwapBuffers, gdi32, "");
     }
-    L(CreateContext);
-    L(DeleteContext);
-    L(GetProcAddress);
-    L(MakeCurrent);
-    L(GetCurrentDC);
-    L(GetCurrentContext);
 #undef L
     if (load_extensions()) {
         if (!(wgl.helper_window = create_helper_window())) win_error("Failed to create a helper window");
@@ -306,7 +364,7 @@ surface_resize(GLSurface *s, uint32_t width, uint32_t height) {
 
 static bool
 present(GLSurface *s) {
-    if (SwapBuffers(s->dc)) return true;
+    if (wgl.SwapBuffers(s->dc)) return true;
     win_error("Failed to swap buffers");
     return false;
 }

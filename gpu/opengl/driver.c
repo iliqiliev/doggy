@@ -207,25 +207,37 @@ shader_target(void *driver UNUSED) {
 }
 
 // Software renderers {{{
-// Mesa chooses its software renderer, llvmpipe, when LIBGL_ALWAYS_SOFTWARE is
-// set. With libglvnd, other vendors, such as NVIDIA, can claim the X11 screen
-// first unless the vendor is forced to be Mesa. These variables are read when
-// EGL or GLX is initialized for the display and when contexts are created, so
-// they are set in connect() and restored once the driver is initialized, to
-// avoid passing them on to programs run by kitty. Both libglvnd and Mesa cache
-// GLX state per X11 display connection, so they have no effect if GLX was
-// already used on the display, for example by a previous OpenGL driver that
-// was rejected.
+// The environment variables that make the OpenGL library use its software
+// renderer. They are set in connect() and restored once the driver is
+// initialized, to avoid passing them on to programs run by kitty.
 typedef struct EnvOverride {
     const char *name, *value;
     char *saved;
     bool was_set;
 } EnvOverride;
 
+#ifdef _WIN32
+// Windows has no software renderer for modern OpenGL, so the WGL platform loads
+// the copy of Mesa that comes with kitty, see load_opengl32() in wgl.c. Mesa
+// reads this when the first context is created, without it Mesa prefers its
+// D3D12 driver, which is not a software renderer, even when D3D12 itself
+// renders on the CPU.
+static EnvOverride software_env[] = {
+    {.name = "GALLIUM_DRIVER", .value = "llvmpipe"},
+};
+#else
+// Mesa chooses its software renderer, llvmpipe, when LIBGL_ALWAYS_SOFTWARE is
+// set. With libglvnd, other vendors, such as NVIDIA, can claim the X11 screen
+// first unless the vendor is forced to be Mesa. These variables are read when
+// EGL or GLX is initialized for the display and when contexts are created.
+// Both libglvnd and Mesa cache GLX state per X11 display connection, so they
+// have no effect if GLX was already used on the display, for example by a
+// previous OpenGL driver that was rejected.
 static EnvOverride software_env[] = {
     {.name = "LIBGL_ALWAYS_SOFTWARE", .value = "1"},
     {.name = "__GLX_VENDOR_LIBRARY_NAME", .value = "mesa"},
 };
+#endif
 static bool software_env_applied = false;
 
 static void
@@ -1190,12 +1202,18 @@ host_x11_pop_error_trap(void) {
     return 0;
 }
 
+static GPURendererKind
+host_renderer(void) {
+    return the_driver ? the_driver->params.renderer : GPU_RENDERER_ANY;
+}
+
 static const GLPlatformHost platform_host = {
     .set_error = host_set_error,
     .log_error = host_log_error,
     .debug = host_debug,
     .x11_push_error_trap = host_x11_push_error_trap,
     .x11_pop_error_trap = host_x11_pop_error_trap,
+    .renderer = host_renderer,
 };
 
 // Select the platform API used to create contexts for windows of the

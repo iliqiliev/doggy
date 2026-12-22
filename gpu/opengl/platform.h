@@ -27,6 +27,8 @@ typedef struct GLPlatformHost {
     // X11: Capture X errors, see x11_push_error_trap() in GPUDriverInitParams
     void (*x11_push_error_trap)(void);
     int (*x11_pop_error_trap)(void);
+    // The kind of renderer the driver was asked to use
+    GPURendererKind (*renderer)(void);
 } GLPlatformHost;
 
 // A platform specific OpenGL context together with the drawable it renders to.

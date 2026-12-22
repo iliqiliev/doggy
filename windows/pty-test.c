@@ -13,6 +13,9 @@
  * Build with: make -C windows, needs conpty\conpty.dll and conpty\OpenConsole.exe
  * next to it, from fetch-deps.py. Results are printed and also written to
  * pty-test.log in the current directory.
+ *
+ * pty-test.exe --shell [command line] instead runs cmd.exe, or the command, in
+ * the same way and connects it to the console pty-test.exe is in, to try it.
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -123,6 +126,7 @@ typedef struct Child {
     // A pending zero byte read means kitty wants to know when the pipe is readable
     OVERLAPPED zero_read, write, exited;
     bool zero_read_pending, write_pending, eof, has_exited, keep_output;
+    bool relay; // output goes to the console of this program, see run_shell()
     DWORD exit_code;
     Buffer output, to_write;
     char write_buf[64 * 1024]; // must not move while a write is pending
@@ -131,7 +135,7 @@ typedef struct Child {
     double started_at, eof_at;
 } Child;
 
-static HANDLE iocp;
+static HANDLE iocp, host_in, host_out;
 static size_t wakeups_received, stray_packets;
 
 static void
@@ -222,7 +226,10 @@ read_available(Child *c) {
         }
         c->reads++;
         c->bytes_read += n;
-        if (c->keep_output) append(&c->output, buf, n);
+        if (c->relay) {
+            DWORD written;
+            WriteFile(host_out, buf, n, &written, NULL);
+        } else if (c->keep_output) append(&c->output, buf, n);
     }
 }
 
@@ -590,6 +597,85 @@ test_wakeups(void) {
 }
 // }}}
 
+// Interactive mode {{{
+static CRITICAL_SECTION input_lock;
+static Buffer pending_input;
+
+static DWORD WINAPI
+read_host_input(void *data) {
+    (void)data;
+    char buf[4096];
+    DWORD n;
+    while (ReadFile(host_in, buf, sizeof(buf), &n, NULL) && n) {
+        EnterCriticalSection(&input_lock);
+        append(&pending_input, buf, n);
+        LeaveCriticalSection(&input_lock);
+        PostQueuedCompletionStatus(iocp, 0, 0, NULL); // wake up the I/O loop
+    }
+    return 0;
+}
+
+static COORD
+host_size(void) {
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (!GetConsoleScreenBufferInfo(host_out, &info)) return (COORD){120, 40};
+    return (COORD){info.srWindow.Right - info.srWindow.Left + 1, info.srWindow.Bottom - info.srWindow.Top + 1};
+}
+
+static int
+run_shell(const WCHAR *cmdline) {
+    host_in = GetStdHandle(STD_INPUT_HANDLE);
+    host_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD in_mode = 0, out_mode = 0;
+    GetConsoleMode(host_in, &in_mode);
+    GetConsoleMode(host_out, &out_mode);
+    const UINT in_cp = GetConsoleCP(), out_cp = GetConsoleOutputCP();
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+    // Keys arrive as escape codes, without line editing, echo or handling of
+    // Ctrl+C, as a terminal sends them. ConPTY turns on the win32 input mode
+    // of this console, so that it gets all keys with their modifiers.
+    SetConsoleMode(host_in, ENABLE_VIRTUAL_TERMINAL_INPUT);
+    SetConsoleMode(host_out, ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN);
+    InitializeCriticalSection(&input_lock);
+    COORD size = host_size();
+    Child *c = spawn(cmdline, size.X, size.Y);
+    c->relay = true;
+    HANDLE t = CreateThread(NULL, 0, read_host_input, NULL, 0, NULL);
+    if (!t) die("CreateThread()");
+    CloseHandle(t);
+    while (!c->eof) {
+        want_readable(c);
+        process_events(100);
+        EnterCriticalSection(&input_lock);
+        if (pending_input.len) {
+            append(&c->to_write, pending_input.data, pending_input.len);
+            pending_input.len = 0;
+        }
+        LeaveCriticalSection(&input_lock);
+        write_some(c);
+        const COORD s = host_size();
+        if (c->pc && (s.X != size.X || s.Y != size.Y)) {
+            size = s;
+            conpty.resize(c->pc, size);
+        }
+        // The output pipe stays open until ConPTY is closed
+        if (c->has_exited && c->pc) {
+            conpty.close(c->pc);
+            c->pc = NULL;
+        }
+    }
+    while (!c->has_exited) process_events(100);
+    const DWORD exit_code = c->exit_code;
+    SetConsoleMode(host_in, in_mode);
+    SetConsoleMode(host_out, out_mode);
+    SetConsoleCP(in_cp);
+    SetConsoleOutputCP(out_cp);
+    printf("\r\n[pty-test: the child exited with code: %lu]\r\n", exit_code);
+    return (int)exit_code;
+}
+// }}}
+
 static int
 write_blocks(int count) {
     static char block[64000];
@@ -607,6 +693,13 @@ write_blocks(int count) {
 int
 main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--write-blocks") == 0) return write_blocks(atoi(argv[2]));
+    if (argc >= 2 && strcmp(argv[1], "--shell") == 0) {
+        load_conpty();
+        if (!(iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1))) die("CreateIoCompletionPort()");
+        const WCHAR *cmdline = wcsstr(GetCommandLineW(), L"--shell") + wcslen(L"--shell");
+        while (*cmdline == L' ') cmdline++;
+        return run_shell(*cmdline ? cmdline : L"cmd.exe");
+    }
     SetConsoleOutputCP(CP_UTF8);
     logfile = fopen("pty-test.log", "wb");
     load_conpty();

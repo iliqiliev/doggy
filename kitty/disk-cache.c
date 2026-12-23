@@ -189,8 +189,14 @@ open_cache_file_without_tmpfile(const char *cache_path) {
         return -1;
     }
     snprintf(buf, sz - 1, template, cache_path);
+#ifdef _WIN32
+    // An open file cannot be deleted, so it is deleted when it is closed,
+    // which Windows does when kitty ends in any way
+    fd = mkostemp(buf, O_CLOEXEC | _O_TEMPORARY | _O_SHORT_LIVED);
+#else
     fd = safe_mkstemp(buf);
     if (fd > -1) unlink(buf);
+#endif
     return fd;
 }
 
@@ -616,7 +622,11 @@ write_loop(void *data) {
             mutex(unlock);
         }
 
+#ifdef _WIN32
+        if (win32_poll(fds, 1, -1) > 0 && fds[0].revents & POLLIN) {
+#else
         if (poll(fds, 1, -1) > 0 && fds[0].revents & POLLIN) {
+#endif
             drain_fd(fds[0].fd); // wakeup
         }
     }

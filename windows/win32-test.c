@@ -243,7 +243,7 @@ test_conpty(void) {
     errno = 0;
     int fd = -1;
     const char *missing[] = {"C:\\does not exist.exe", NULL};
-    check(win32_spawn(missing, NULL, NULL, 80, 24, &fd) == -1 && errno == ENOENT && fd == -1);
+    check(win32_spawn(NULL, missing, NULL, NULL, 80, 24, &fd) == -1 && errno == ENOENT && fd == -1);
     check(strstr(win32_last_error_message(), "does not exist") != NULL);
 
     // Output, environment, working directory, resize and exit code. The pause
@@ -253,7 +253,7 @@ test_conpty(void) {
     snprintf(path_var, sizeof(path_var), "PATH=%s", getenv("PATH"));
     const char *env[] = {"KITTY_TEST=a b \"c\" Здравей", "SystemRoot=C:\\Windows", path_var, NULL};
     const double start = now();
-    const pid_t pid = win32_spawn(argv, "C:\\Windows", env, 80, 24, &fd);
+    const pid_t pid = win32_spawn(NULL, argv, "C:\\Windows", env, 80, 24, &fd);
     if (pid <= 0) fprintf(stderr, "spawn failed: %s\n", win32_last_error_message());
     check(pid > 0 && fd >= 0x10000);
     check(win32_pty_resize(fd, 97, 31));
@@ -284,10 +284,11 @@ test_conpty(void) {
     char self_path[MAX_PATH * 3];
     GetModuleFileNameW(NULL, path, MAX_PATH);
     WideCharToMultiByte(CP_UTF8, 0, path, -1, self_path, sizeof(self_path), NULL, NULL);
-    const char *args[] = {self_path, "--print-args", "plain", "with space", "", "quote\"inside", "trailing\\", "\\\\server\\share\\", "back\\\"slash", "Здравей", NULL};
+    const char *args[] = {NULL, "--print-args", "plain", "with space", "", "quote\"inside", "trailing\\", "\\\\server\\share\\", "back\\\"slash", "Здравей", NULL};
     out.len = 0;
     eof = false;
-    check(win32_spawn(args, NULL, NULL, 200, 24, &fd) > 0);
+    args[0] = "not used to find the program"; // exe is
+    check(win32_spawn(self_path, args, NULL, NULL, 200, 24, &fd) > 0);
     read_until(fds, fd, &out, "end of args", 10, &eof);
     check(strstr(out.data, "[plain] [with space] [] [quote\"inside] [trailing\\] [\\\\server\\share\\] [back\\\"slash] [Здравей] end of args") != NULL);
     if (failures) {
@@ -302,7 +303,7 @@ test_conpty(void) {
     const char *sleeper[] = {"cmd.exe", "/d", "/c", "echo started & ping -n 30 127.0.0.1 >nul", NULL};
     out.len = 0;
     eof = false;
-    const pid_t pid2 = win32_spawn(sleeper, NULL, NULL, 80, 24, &fd);
+    const pid_t pid2 = win32_spawn(NULL, sleeper, NULL, NULL, 80, 24, &fd);
     check(pid2 > 0);
     check(read_until(fds, fd, &out, "started", 10, &eof));
     const double closed = now();

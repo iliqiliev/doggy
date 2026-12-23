@@ -33,6 +33,7 @@ typedef unsigned int gid_t;
 int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
 int mkostemp(char *name_template, int flags);
+void explicit_bzero(void *s, size_t n);
 char *strndup(const char *s, size_t n);
 char *stpcpy(char *dest, const char *src);
 void *memmem(const void *haystack, size_t hlen, const void *needle, size_t nlen);

@@ -715,7 +715,7 @@ append_quoted(WBuf *b, const WCHAR *arg) {
 // The parts of win32_spawn() that free memory on failure
 typedef struct {
     WBuf cmdline, env;
-    WCHAR *cwd;
+    WCHAR *cwd, *exe;
     LPPROC_THREAD_ATTRIBUTE_LIST attrs;
     HANDLE their_input, their_output;
 } SpawnData;
@@ -725,6 +725,7 @@ free_spawn_data(SpawnData *d) {
     free(d->cmdline.data);
     free(d->env.data);
     free(d->cwd);
+    free(d->exe);
     if (d->attrs) {
         DeleteProcThreadAttributeList(d->attrs);
         free(d->attrs);
@@ -734,7 +735,8 @@ free_spawn_data(SpawnData *d) {
 }
 
 pid_t
-win32_spawn(const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, int *pty_fd) {
+win32_spawn(
+    const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, int *pty_fd) {
     InitOnceExecuteOnce(&conpty_once, load_conpty, NULL, NULL);
     if (!conpty.create) {
         set_error_message("Failed to load conpty\\conpty.dll", conpty.error);
@@ -765,6 +767,7 @@ win32_spawn(const char *const *argv, const char *cwd, const char *const *env, un
         wappend(&d.env, L"", 1); // the block ends with an empty string
     }
     if (cwd && *cwd && !(d.cwd = to_wide(cwd))) fail("The working directory is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
+    if (exe && *exe && !(d.exe = to_wide(exe))) fail("The program is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
     if (d.cmdline.failed || d.env.failed) fail("Out of memory", ERROR_OUTOFMEMORY, ENOMEM);
 
     const int fd = win32_pty_pipes(&d.their_input, &d.their_output);
@@ -800,12 +803,12 @@ win32_spawn(const char *const *argv, const char *cwd, const char *const *env, un
     si.lpAttributeList = d.attrs;
     PROCESS_INFORMATION pi = {0};
     if (!CreateProcessW(
-            NULL, d.cmdline.data, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env ? d.env.data : NULL,
+            d.exe, d.cmdline.data, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env ? d.env.data : NULL,
             d.cwd, &si.StartupInfo, &pi)) {
         const DWORD code = GetLastError();
         win32_pipe_close(fd);
         char msg[256];
-        snprintf(msg, sizeof(msg), "Failed to run %.200s", argv[0]);
+        snprintf(msg, sizeof(msg), "Failed to run %.200s", exe && *exe ? exe : argv[0]);
         fail(msg, code, code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? ENOENT : EIO);
     }
     CloseHandle(pi.hThread);

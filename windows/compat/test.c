@@ -43,6 +43,18 @@ main(void) {
     check(mmap(NULL, 8, PROT_READ, MAP_PRIVATE, -1, 0) == MAP_FAILED);
     unlink(name);
 
+    // A file deleted when it is closed, as the disk cache uses
+    char tmp[] = "compat-test-XXXXXX";
+    fd = mkostemp(tmp, O_CLOEXEC | _O_TEMPORARY | _O_SHORT_LIVED);
+    check(fd > -1);
+    check(pwrite(fd, "cached", 6, 1000) == 6 && pread(fd, buf, 6, 1000) == 6 && memcmp(buf, "cached", 6) == 0);
+    check(ftruncate(fd, 0) == 0 && pread(fd, buf, 6, 1000) == 0);
+    check(access(tmp, F_OK) == 0);
+    close(fd);
+    check(access(tmp, F_OK) != 0);
+    explicit_bzero(buf, sizeof(buf));
+    check(buf[0] == 0 && buf[sizeof(buf) - 1] == 0);
+
     const size_t sz = 10 * 1024 * 1024;
     m = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     check(m != MAP_FAILED && m[0] == 0 && m[sz - 1] == 0);

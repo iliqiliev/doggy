@@ -7,11 +7,77 @@
 
 #include "data-types.h"
 #include "safe-wrappers.h"
+#include <errno.h>
+#include <string.h>
+
+#ifdef _WIN32
+// There is no fork() and no pty on Windows: children run in ConPTY, which
+// kitty connects to with pipes, see kitty/win32.h
+#include "win32.h"
+
+static const char **
+string_list(PyObject *src) {
+    const Py_ssize_t sz = PyTuple_GET_SIZE(src);
+    const char **ans = calloc(sz + 1, sizeof(char *));
+    if (!ans) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    for (Py_ssize_t i = 0; i < sz; i++) {
+        PyObject *x = PyTuple_GET_ITEM(src, i);
+        if (!PyUnicode_Check(x)) {
+            free(ans);
+            PyErr_SetString(PyExc_TypeError, "string tuple must have only strings");
+            return NULL;
+        }
+        if (!(ans[i] = PyUnicode_AsUTF8(x))) {
+            free(ans);
+            return NULL;
+        }
+    }
+    return ans;
+}
+
+static PyObject *
+spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
+    const char *exe, *cwd;
+    PyObject *argv_p, *env_p;
+    unsigned int cols, rows;
+    if (!PyArg_ParseTuple(args, "zzO!O!II", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows)) return NULL;
+    const char **argv = string_list(argv_p);
+    if (!argv) return NULL;
+    const char **env = string_list(env_p);
+    if (!env) {
+        free(argv);
+        return NULL;
+    }
+    int pty_fd = -1;
+    pid_t pid;
+    Py_BEGIN_ALLOW_THREADS;
+    pid = win32_spawn(exe, argv, cwd, env, cols, rows, &pty_fd);
+    Py_END_ALLOW_THREADS;
+    free(argv);
+    free(env);
+    if (pid < 0) return PyErr_Format(PyExc_OSError, "%s", win32_last_error_message());
+    return Py_BuildValue("li", (long)pid, pty_fd);
+}
+
+static PyMethodDef module_methods[] = {
+    {"spawn_in_conpty", (PyCFunction)spawn_in_conpty, METH_VARARGS,
+     "spawn_in_conpty(exe, cwd, argv, env, cols, rows) -> (pid, pty_fd)\n\n"
+     "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor."},
+    {NULL, NULL, 0, NULL} /* Sentinel */
+};
+
+bool
+init_child(PyObject *module) {
+    return PyModule_AddFunctions(module, module_methods) == 0;
+}
+
+#else
 #include <unistd.h>
 #include <sys/stat.h>
 #include <fcntl.h>
-#include <errno.h>
-#include <string.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <termios.h>
@@ -354,3 +420,4 @@ init_child(PyObject *module) {
     if (PyModule_AddFunctions(module, module_methods) != 0) return false;
     return true;
 }
+#endif // _WIN32

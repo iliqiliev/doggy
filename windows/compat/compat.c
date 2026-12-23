@@ -86,6 +86,11 @@ memrchr(const void *s, int c, size_t n) {
 }
 // }}}
 
+void
+explicit_bzero(void *s, size_t n) {
+    SecureZeroMemory(s, n);
+}
+
 // Files {{{
 int
 mkostemp(char *name_template, int flags) {

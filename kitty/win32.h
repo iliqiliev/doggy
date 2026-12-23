@@ -68,12 +68,15 @@ int win32_pipe_close(int fd);
 // }}}
 
 // Children in ConPTY {{{
-// Runs argv in a new ConPTY of this size, in cwd and with the environment env,
-// both inherited when NULL. env is a list of "NAME=value" ending with NULL,
-// all strings in UTF-8. Returns the process id and the pipes to the child as
+// Runs the program exe, with the arguments argv, in a new ConPTY of this
+// size, in cwd and with the environment env, both inherited when NULL. env
+// is a list of "NAME=value" ending with NULL, all strings in UTF-8. When exe
+// is NULL the program is argv[0], searched for as CreateProcess() does, in
+// the PATH of kitty. Returns the process id and the pipes to the child as
 // pty_fd, or -1 with errno set. When the child exits SIGCHLD is raised, see
 // win32_raise_signal(), and the exit is reported by win32_reap_child().
-pid_t win32_spawn(const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, int *pty_fd);
+pid_t win32_spawn(
+    const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, int *pty_fd);
 // Closes the ConPTY of a child, given its pipes, which stay open. ConPTY
 // writes the last output of the child and then the output ends. ConPTY keeps
 // running when the child exits, so this is how kitty learns of the end of

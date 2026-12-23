@@ -54,3 +54,23 @@ typedef _locale_t locale_t;
 #define strtod_l _strtod_l
 long sysconf(int name);
 #define _SC_PAGESIZE 30
+
+// The signals kitty handles that Windows does not have, with their values on
+// Linux. They are not real signals, kitty delivers them to its own loops, see
+// win32_raise_signal() in kitty/win32.c
+#include <signal.h>
+#define SIGHUP 1
+#define SIGUSR1 10
+#define SIGUSR2 12
+#define SIGCHLD 17
+union sigval {
+    int sival_int;
+    void *sival_ptr;
+};
+typedef struct {
+    int si_signo, si_code, si_status;
+    pid_t si_pid;
+    uid_t si_uid;
+    void *si_addr;
+    union sigval si_value;
+} siginfo_t;

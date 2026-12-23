@@ -8,6 +8,58 @@
 #include "loop-utils.h"
 #include "safe-wrappers.h"
 
+#ifdef _WIN32
+// Loops wait on I/O completion ports and signals are delivered by kitty
+// itself, see kitty/win32.c
+
+bool
+init_loop_data(LoopData *ld, ...) {
+    ld->num_handled_signals = 0;
+    va_list valist;
+    va_start(valist, ld);
+    while (true) {
+        int sig = va_arg(valist, int);
+        if (!sig || ld->num_handled_signals >= arraysz(ld->handled_signals)) break;
+        ld->handled_signals[ld->num_handled_signals++] = sig;
+    }
+    va_end(valist);
+    if (!win32_loop_create(&ld->wakeup_read_fd, &ld->signal_read_fd)) return false;
+    if (ld->num_handled_signals) win32_handle_signals(ld->signal_read_fd, ld->handled_signals, ld->num_handled_signals);
+    return true;
+}
+
+void
+free_loop_data(LoopData *ld) {
+    if (ld->wakeup_read_fd > -1) win32_loop_destroy(ld->wakeup_read_fd);
+    ld->wakeup_read_fd = ld->signal_read_fd = -1;
+    ld->num_handled_signals = 0;
+}
+
+void
+wakeup_loop(LoopData *ld, bool in_signal_handler UNUSED, const char *loop_name UNUSED) {
+    win32_wakeup(ld->wakeup_read_fd);
+}
+
+void
+read_signals(int fd, handle_signal_func callback, void *data) {
+    siginfo_t signals[16];
+    size_t n;
+    while ((n = win32_read_signals(fd, signals, arraysz(signals)))) {
+        for (size_t i = 0; i < n; i++) {
+            if (!callback(signals + i, data)) return;
+        }
+    }
+}
+
+bool
+init_loop_utils(PyObject *module UNUSED) {
+    // Its Python functions are for the signal handling of the Python code,
+    // which is to be done differently on Windows
+    return true;
+}
+
+#else
+
 #ifndef HAS_SIGNAL_FD
 static int signal_write_fd = -1;
 
@@ -298,3 +350,4 @@ init_loop_utils(PyObject *module) {
 
     return PyModule_AddFunctions(module, methods) == 0;
 }
+#endif // _WIN32

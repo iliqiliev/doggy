@@ -13,9 +13,9 @@ $(OUT)/compat-test.exe: compat/test.c compat/compat.c $(wildcard compat/*.h comp
 	mkdir -p $(OUT)
 	$(CC) $(filter-out -municode,$(CFLAGS)) -D_FILE_OFFSET_BITS=64 -Icompat -static -o $@ compat/test.c compat/compat.c -lbcrypt
 
-$(OUT)/win32-test.exe: win32-test.c ../kitty/win32.c ../kitty/win32.h Makefile
+$(OUT)/win32-test.exe: win32-test.c ../kitty/win32.c ../kitty/win32.h $(wildcard compat/*.h compat/sys/*.h) Makefile
 	mkdir -p $(OUT)
-	$(CC) $(filter-out -municode,$(CFLAGS)) -static -o $@ win32-test.c ../kitty/win32.c
+	$(CC) $(filter-out -municode,$(CFLAGS)) -D_FILE_OFFSET_BITS=64 -include compat/compat.h -Icompat -static -o $@ win32-test.c ../kitty/win32.c
 
 $(OUT)/pty-test.exe: pty-test.c Makefile
 	mkdir -p $(OUT)

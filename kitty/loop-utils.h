@@ -11,6 +11,16 @@
 #include <unistd.h>
 #include <signal.h>
 
+#ifdef _WIN32
+// The wakeup and signal fds are ids of the Windows loop, see kitty/win32.h
+#include "win32.h"
+typedef struct {
+    int wakeup_read_fd;
+    int signal_read_fd;
+    int handled_signals[16];
+    size_t num_handled_signals;
+} LoopData;
+#else
 #ifdef __has_include
 #if __has_include(<sys/signalfd.h>)
 #define HAS_SIGNAL_FD
@@ -41,6 +51,7 @@ typedef struct {
     int handled_signals[16];
     size_t num_handled_signals;
 } LoopData;
+#endif
 typedef bool (*handle_signal_func)(const siginfo_t *siginfo, void *data);
 
 bool init_loop_data(LoopData *ld, ...);
@@ -50,7 +61,14 @@ void read_signals(int fd, handle_signal_func callback, void *data);
 
 static inline bool
 self_pipe(int fds[2], bool nonblock) {
-#ifdef __APPLE__
+#ifdef _WIN32
+    // Pipes of the C runtime cannot be non-blocking
+    if (nonblock) {
+        errno = ENOSYS;
+        return false;
+    }
+    return _pipe(fds, 64 * 1024, _O_BINARY | _O_NOINHERIT) == 0;
+#elif defined(__APPLE__)
     int flags;
     flags = pipe(fds);
     if (flags != 0) return false;
@@ -74,6 +92,12 @@ self_pipe(int fds[2], bool nonblock) {
 
 static inline void
 drain_fd(int fd) {
+#ifdef _WIN32
+    if (win32_is_loop_fd(fd)) {
+        win32_drain(fd);
+        return;
+    }
+#endif
     static uint8_t drain_buf[1024];
     while (true) {
         ssize_t len = read(fd, drain_buf, sizeof(drain_buf));

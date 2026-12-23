@@ -203,6 +203,7 @@ from .utils import (
     is_ok_to_read_image_file,
     is_ok_to_read_image_path,
     is_path_in_temp_dir,
+    is_windows_gui_program,
     log_error,
     open_url,
     parse_address_spec,
@@ -3138,6 +3139,10 @@ class Boss:
             self.show_error(_('Cannot find editor'), _('Could not edit the file {0} because the editor {1} was not found.').format(path, editor_cmd[0]))
             return
         editor_cmd[0] = exe
+        if is_windows and is_windows_gui_program(exe):
+            # such as Notepad, which has a window of its own
+            self.run_background_process(editor_cmd + [path])
+            return
         self.new_os_window(*editor_cmd, path)
 
     def run_kitten_with_metadata(

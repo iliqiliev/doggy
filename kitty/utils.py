@@ -1405,6 +1405,29 @@ def adapt_subprocess_to_windows() -> None:
     os.execve = execve  # type: ignore[assignment]
 
 
+def is_windows_gui_program(path: str) -> bool:
+    """Whether the executable at path is a Windows program with windows of its
+    own rather than a console program, from the subsystem in its PE header"""
+    import struct
+
+    try:
+        with open(path, 'rb') as f:
+            if f.read(2) != b'MZ':
+                return False
+            f.seek(0x3C)
+            pe_offset = struct.unpack('<I', f.read(4))[0]
+            f.seek(pe_offset)
+            if f.read(4) != b'PE\0\0':
+                return False
+            # The subsystem is at the same offset in the optional headers of
+            # PE32 and PE32+, after the 20 bytes of the COFF header
+            f.seek(pe_offset + 4 + 20 + 68)
+            subsystem = struct.unpack('<H', f.read(2))[0]
+    except (OSError, struct.error):
+        return False
+    return subsystem == 2  # IMAGE_SUBSYSTEM_WINDOWS_GUI
+
+
 # Open files so that they are not inherited by child processes
 O_CLOEXEC: int = getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOINHERIT', 0)
 

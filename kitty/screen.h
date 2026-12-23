@@ -347,6 +347,10 @@ typedef struct {
     uint8_t *write_buf;
     size_t write_buf_sz, write_buf_used, write_buf_start;
     pthread_mutex_t write_buf_lock;
+#ifdef _WIN32
+    // Whether the I/O thread looked for the cursor position query of ConPTY in the first output
+    bool conpty_startup_checked;
+#endif
 
     CursorRenderInfo cursor_render_info;
 

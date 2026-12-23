@@ -2479,6 +2479,43 @@ remove_children(ChildMonitor *self) {
 #define pty_has_more_data(total, len) (false)
 #endif
 
+#ifdef _WIN32
+// ConPTY asks for the cursor position (CSI 6 n) as it starts, after a few
+// escape codes that set modes, and waits for the answer only for a while.
+// Then it draws the output of the program and takes a late answer for the
+// position the cursor has after that, so the program draws everything after
+// it in the wrong place. The answer comes from the parser in the main thread,
+// which can be busy for that long while the window opens, for example,
+// compiling shaders for software rendering. So answer here, in the first
+// reads from a new window, whose cursor is still at the top left corner, and
+// remove the query from the input of the parser. Returns the new length.
+static size_t
+answer_conpty_cursor_query(Screen *screen, uint8_t *buf, size_t len) {
+    static const char query[] = "\x1b[6n";
+    const size_t qlen = sizeof(query) - 1;
+    size_t i = 0;
+    // Only CSI escape codes may come before the query, look in the next read
+    // when this one has only those
+    while (i + qlen <= len && memcmp(buf + i, query, qlen) != 0) {
+        if (buf[i] != 0x1b || i + 1 >= len || buf[i + 1] != '[') goto give_up;
+        i += 2;
+        while (i < len && ((buf[i] >= '0' && buf[i] <= '9') || buf[i] == ';' || buf[i] == '?')) i++;
+        if (i >= len || buf[i] < 0x40 || buf[i] > 0x7e) goto give_up;
+        i++;
+    }
+    if (i == len) return len;
+    if (i + qlen > len) goto give_up;
+    screen->conpty_startup_checked = true;
+    if (screen->cursor->x || screen->cursor->y || !screen->window_id) return len;
+    if (!schedule_write_to_child(screen->window_id, 1, "\x1b[1;1R", (size_t)6)) return len;
+    memmove(buf + i, buf + i + qlen, len - i - qlen);
+    return len - qlen;
+give_up:
+    screen->conpty_startup_checked = true;
+    return len;
+}
+#endif
+
 static bool
 read_bytes(int fd, Screen *screen, size_t *bytes_read) {
     size_t total = 0;
@@ -2499,6 +2536,9 @@ read_bytes(int fd, Screen *screen, size_t *bytes_read) {
             break;
         }
         if (len > 0) {
+#ifdef _WIN32
+            if (!screen->conpty_startup_checked) len = (ssize_t)answer_conpty_cursor_query(screen, buf, (size_t)len);
+#endif
             total += len;
             // a short read means the child has no more data queued for us
             read_more = pty_has_more_data(total, len);

@@ -2950,7 +2950,7 @@ class Window:
             return True
         for p in self.child.foreground_processes:
             q = list(p['cmdline'] or ())
-            if q and os.path.basename(q[0]).lower() == 'ssh':
+            if q and os.path.basename(q[0]).lower() in ('ssh', 'ssh.exe'):
                 return True
         return False
 
@@ -2959,7 +2959,7 @@ class Window:
 
         for p in self.child.foreground_processes:
             q = list(p['cmdline'] or ())
-            if len(q) > 3 and os.path.basename(q[0]) == 'kitten' and q[1] == 'run-shell':
+            if len(q) > 3 and os.path.basename(q[0]).lower() in ('kitten', 'kitten.exe') and q[1] == 'run-shell':
                 q = q[2:]  # --hold-after-ssh causes kitten run-shell wrapper to be added
             if is_kitten_cmdline(q):
                 return p['pid'], q

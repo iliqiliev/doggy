@@ -94,7 +94,7 @@ def ssh_options() -> dict[str, str]:
 def is_kitten_cmdline(q: Sequence[str]) -> bool:
     if not q:
         return False
-    exe_name = os.path.basename(q[0]).lower()
+    exe_name = os.path.basename(q[0]).lower().removesuffix('.exe')
     if exe_name == 'kitten' and q[1:2] == ['ssh']:
         return True
     if len(q) < 4:

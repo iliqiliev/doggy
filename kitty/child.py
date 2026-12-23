@@ -1087,9 +1087,12 @@ class Child(BaseChild):
         if self.child_fd is None:
             return []
         if is_windows:
-            # There are no process groups, the program started last is taken to be in the foreground
-            d = self.windows_descendants()
-            return [self.process_desc(d[-1][0])] if d else []
+            # There are no process groups, the processes started by the
+            # program, such as by a shell, are taken to be in the foreground,
+            # parents first, otherwise the program itself is.
+            if d := self.windows_descendants():
+                return [self.process_desc(pid) for pid, name in d]
+            return [self.process_desc(self.pid)] if self.pid else []
         try:
             pgrp = os.tcgetpgrp(self.child_fd)
             foreground_processes = processes_in_group(pgrp) if pgrp >= 0 else []

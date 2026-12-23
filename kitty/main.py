@@ -76,7 +76,6 @@ from .os_window_size import edge_spacing, initial_window_size_func, remembered_w
 from .types import LayerShellConfig
 from .utils import (
     cleanup_ssh_control_masters,
-    ensure_children_have_no_console_windows,
     expandvars,
     get_custom_window_icon,
     log_error,
@@ -781,8 +780,6 @@ def kitty_main(called_from_panel: bool = False, for_connect: bool = False) -> in
 
 
 def main(called_from_panel: bool = False, for_connect: bool = False) -> None:
-    if is_windows:
-        ensure_children_have_no_console_windows()
     try:
         if is_macos and launched_by_launch_services and not called_from_panel:
             with suppress(OSError):

@@ -132,10 +132,16 @@ fast_data_types: $(OUT)/kitty/fast_data_types.pyd
 # from the location of the executable. It is a GUI program, so that no console
 # window is created for it, see attach_to_parent_console().
 LAUNCHER_SOURCES = $(addprefix ../kitty/launcher/,main.c single-instance.c cmdline.c)
-$(OUT)/kitty.exe: $(LAUNCHER_SOURCES) $(wildcard ../kitty/launcher/*.h) $(OUT)/obj/compat.o $(OUT)/utf8.res.o $(GENERATED) Makefile
+$(OUT)/kitty.ico: make-icon.py ../logo/kitty.png ../logo/kitty-128.png
+	python3 make-icon.py $@ ../logo/kitty.png ../logo/kitty-128.png
+
+$(OUT)/kitty.res.o: kitty.rc utf8.manifest $(OUT)/kitty.ico
+	x86_64-w64-mingw32-windres -O coff -I$(OUT) -o $@ kitty.rc
+
+$(OUT)/kitty.exe: $(LAUNCHER_SOURCES) $(wildcard ../kitty/launcher/*.h) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(GENERATED) Makefile
 	$(CC) $(KITTY_CFLAGS) -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
 		-DKITTY_VERSION='"$(subst $(space),.,$(KITTY_VERSION))"' -DKITTY_LIB_PATH='"../lib/kitty"' \
-		-mwindows -o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/utf8.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt
+		-mwindows -o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt
 
 launcher: $(OUT)/kitty.exe
 

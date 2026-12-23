@@ -153,6 +153,10 @@ def setup_openssl_environment(ext_dir: str) -> None:
 
 
 def main() -> None:
+    if sys.platform == 'win32':
+        from kitty.utils import adapt_subprocess_to_windows
+
+        adapt_subprocess_to_windows()
     if getattr(sys, 'frozen', False) and (ext_dir := getattr(sys, 'kitty_run_data', {}).get('extensions_dir')):
         setup_openssl_environment(ext_dir)
     first_arg = '' if len(sys.argv) < 2 else sys.argv[1]

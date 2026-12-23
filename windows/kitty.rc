@@ -1,0 +1,4 @@
+// The resources of kitty.exe: the manifest, see utf8.manifest, and the icon.
+// 1 is CREATEPROCESS_MANIFEST_RESOURCE_ID and 24 is RT_MANIFEST
+1 24 "utf8.manifest"
+1 ICON "kitty.ico"

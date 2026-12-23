@@ -52,12 +52,12 @@ class TestBuild(BaseTest):
             self.fail(err.decode())
 
     def test_glfw_modules(self) -> None:
-        from kitty.constants import glfw_path, is_macos
+        from kitty.constants import glfw_path, is_macos, is_windows
 
         linux_backends = ['x11']
         if not self.is_ci:
             linux_backends.append('wayland')
-        modules = ['cocoa'] if is_macos else linux_backends
+        modules = ['cocoa'] if is_macos else ['win32'] if is_windows else linux_backends
         for name in modules:
             path = glfw_path(name)
             self.assertTrue(os.path.isfile(path), f'{path} is not a file')
@@ -108,7 +108,7 @@ class TestBuild(BaseTest):
         self.assertGreater(len(names), 8)
 
     def test_filesystem_locations(self) -> None:
-        from kitty.constants import fonts_dir, local_docs, logo_png_file, shell_integration_dir, terminfo_dir
+        from kitty.constants import fonts_dir, is_windows, local_docs, logo_png_file, shell_integration_dir, terminfo_dir
 
         zsh = os.path.join(shell_integration_dir, 'zsh')
         self.assertTrue(os.path.isdir(terminfo_dir), f'Terminfo dir: {terminfo_dir}')
@@ -124,7 +124,9 @@ class TestBuild(BaseTest):
 
         for x in ('kitty', 'kitten'):
             x = os.path.join(shell_integration_dir, 'ssh', x)
-            self.assertTrue(is_executable(x), f'{x} is not executable')
+            # Files have no modes on Windows, the ssh kitten sends those of its
+            # own copy, made at build time
+            self.assertTrue(os.path.isfile(x) if is_windows else is_executable(x), f'{x} is not executable')
         if getattr(sys, 'frozen', False):
             self.assertTrue(os.path.isdir(local_docs()), f'Local docs: {local_docs()}')
 

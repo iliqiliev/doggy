@@ -82,6 +82,9 @@ def main() -> None:
     modules = [os.path.join(build, 'kitty', x) for x in ('fast_data_types.pyd', 'glfw-win32.dll', 'opengl.dll')]
     for x in modules:
         shutil.copy2(x, os.path.join(libdir, 'kitty'))
+    rsync = os.path.join(build, 'kittens', 'transfer', 'rsync.pyd')
+    shutil.copy2(rsync, os.path.join(libdir, 'kittens', 'transfer'))
+    modules.append(rsync)
     shutil.copytree(os.path.join(build, 'conpty'), os.path.join(libdir, 'kitty', 'conpty'))
     if os.path.isdir(os.path.join(build, 'mesa')):
         shutil.copytree(os.path.join(build, 'mesa'), os.path.join(libdir, 'kitty', 'mesa'))

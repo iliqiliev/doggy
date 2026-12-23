@@ -276,9 +276,9 @@ class Atexit:
     def _write_line(self, line: str) -> None:
         if '\n' in line:
             raise ValueError('Newlines not allowed in atexit arguments: {path!r}')
-        if is_windows:
-            # TODO: use kitten __atexit__ once kitten runs on Windows, which
-            # cleans up even if kitty crashes. There is no POSIX shared memory there.
+        if is_windows and not kitten_available():
+            # kitten __atexit__ cleans up even if kitty crashes, without it
+            # kitty cleans up when it exits normally
             if self.in_process is None:
                 import atexit
 
@@ -288,7 +288,10 @@ class Atexit:
             return
         w = self.worker
         if w is None:
-            w = self.worker = subprocess.Popen([kitten_exe(), '__atexit__'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, close_fds=True)
+            # Windows would give the console program a console window of its own
+            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            w = self.worker = subprocess.Popen(
+                [kitten_exe(), '__atexit__'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, close_fds=True, creationflags=flags)
             assert w.stdin is not None
             os.set_inheritable(w.stdin.fileno(), False)
         assert w.stdin is not None

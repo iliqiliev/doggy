@@ -125,7 +125,13 @@ $(OUT)/kitty/fast_data_types.pyd: $(KITTY_OBJECTS)
 	@mkdir -p $(dir $@)
 	$(CC) -shared -pthread -o $@ $(KITTY_OBJECTS) $(KITTY_LIBS)
 
-fast_data_types: $(OUT)/kitty/fast_data_types.pyd
+# The C extension of the transfer kitten, which kitty uses too, as compile_kittens() in setup.py builds it
+RSYNC_SOURCES = $(wildcard ../kittens/transfer/*.c)
+$(OUT)/kittens/transfer/rsync.pyd: $(RSYNC_SOURCES) $(wildcard ../kittens/transfer/*.h ../kitty/*.h compat/*.h) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(KITTY_CFLAGS) -shared -pthread -o $@ $(RSYNC_SOURCES) $(shell $(PKG_CONFIG) --libs python3-embed libxxhash)
+
+fast_data_types: $(OUT)/kitty/fast_data_types.pyd $(OUT)/kittens/transfer/rsync.pyd
 
 # The launcher, which runs kitty's Python code from ../lib/kitty, the layout of
 # kitty's Linux packages. Python finds its standard library in ../lib/python3.x

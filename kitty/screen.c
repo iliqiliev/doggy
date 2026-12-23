@@ -6708,13 +6708,13 @@ process_cwd_notification(Screen *self, unsigned int code, const char *data, size
             data++;
             sz -= 2;
         }
+        if (!sz) return;
+        bool is_absolute = data[0] == '/'; // only absolute paths are meaningful
 #ifdef _WIN32
-        // C:\path, C:/path or \\server\share\path
-        const bool is_absolute = sz > 2 && ((isalpha((unsigned char)data[0]) && data[1] == ':' && (data[2] == '\\' || data[2] == '/')) || (data[0] == '\\' && data[1] == '\\'));
-        if (!is_absolute) return;
-#else
-        if (!sz || data[0] != '/') return; // only absolute paths are meaningful
+        // On Windows, also Windows paths: C:\path, C:/path or \\server\share\path
+        if (sz > 2 && ((isalpha((unsigned char)data[0]) && data[1] == ':' && (data[2] == '\\' || data[2] == '/')) || (data[0] == '\\' && data[1] == '\\'))) is_absolute = true;
 #endif
+        if (!is_absolute) return;
         static const char prefix[] = "kitty-shell-cwd://";
         const size_t psz = sizeof(prefix) - 1;
         char *url = malloc(psz + sz);

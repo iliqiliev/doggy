@@ -12,6 +12,7 @@ from enum import Enum
 from itertools import count
 from typing import Any, NamedTuple
 
+from .constants import is_windows
 from .fast_data_types import base64_decode
 
 OSC_CODE = 7501
@@ -206,7 +207,13 @@ def process_exit_report(raw: memoryview | bytes) -> tuple[int, bytes] | None:
         return None
     ws = int(status)
     # Only the status of a process that has exited, as waitpid() gives it
-    if ws > 0xFFFF or not (os.WIFEXITED(ws) or os.WIFSIGNALED(ws)):
+    if is_windows:
+        # As WIFEXITED() or WIFSIGNALED(), which Windows does not have, for
+        # programs reporting POSIX wait statuses, such as those run over SSH
+        has_exited = (ws & 0x7F) != 0x7F
+    else:
+        has_exited = os.WIFEXITED(ws) or os.WIFSIGNALED(ws)
+    if ws > 0xFFFF or not has_exited:
         return None
     return ws, fields.get(b'token', b'')
 

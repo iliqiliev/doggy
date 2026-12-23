@@ -43,7 +43,7 @@ you use a relative path for :code:`include`, it is resolved with respect to the
 location of the current config file. Note that environment variables are
 expanded, so :code:`${USER}.conf` becomes :file:`name.conf` if
 :code:`USER=name`. A special environment variable :envvar:`KITTY_OS` is available,
-to detect the operating system. It is ``linux``, ``macos`` or ``bsd``.
+to detect the operating system. It is ``linux``, ``macos``, ``bsd`` or ``windows``.
 Also, you can use :code:`globinclude` to include files
 matching a shell glob pattern and :code:`envinclude` to include configuration
 from environment variables. Finally, you can dynamically generate configuration

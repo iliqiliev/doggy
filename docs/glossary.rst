@@ -287,7 +287,7 @@ Variables that kitty sets when running child programs
 .. envvar:: KITTY_OS
 
    Set when using the include directive in kitty.conf. Can take values:
-   ``linux``, ``macos``, ``bsd``.
+   ``linux``, ``macos``, ``bsd``, ``windows``.
 
 .. envvar:: KITTY_HOLD
 

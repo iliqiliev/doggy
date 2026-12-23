@@ -2751,8 +2751,9 @@ class Window:
                 raise ValueError(f'Unknown action in option `notify_on_cmd_finish`: {action}')
 
     def cmd_output_marking(self, is_start: bool | None, cmdline: str = '') -> None:
-        self.shell_marks_prompts = True
         if is_start:
+            # Only shells that mark where commands start tell when a program is running
+            self.shell_marks_prompts = True
             start_time = monotonic()
             self.last_cmd_output_start_time = start_time
             cmdline = decode_cmdline(cmdline) if cmdline else ''

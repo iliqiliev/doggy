@@ -226,9 +226,24 @@ def setup_bash_env(env: dict[str, str], argv: list[str]) -> None:
     argv.insert(1, '--posix')
 
 
+def setup_powershell_env(env: dict[str, str], argv: list[str]) -> None:
+    # PowerShell runs no script named in its environment when it starts, so
+    # its integration is loaded by a command, when it is not run with one
+    harmless = {'-nologo', '-nol', '-noprofile', '-nop', '-login', '-l', '-mta', '-sta'}
+    if any(x.lower() not in harmless for x in argv[1:]):
+        return
+    path = os.path.join(shell_integration_dir, 'powershell', 'kitty.ps1')
+    argv.extend(('-NoExit', '-Command', f'. {as_powershell_str_literal(path)}'))
+
+
 def as_str_literal(x: str) -> str:
     parts = x.split("'")
     return '"\'"'.join(f"'{x}'" for x in parts)
+
+
+def as_powershell_str_literal(x: str) -> str:
+    x = x.replace("'", "''")
+    return f"'{x}'"
 
 
 def as_fish_str_literal(x: str) -> str:
@@ -254,6 +269,8 @@ ENV_MODIFIERS = {
     'fish': setup_fish_env,
     'zsh': setup_zsh_env,
     'bash': setup_bash_env,
+    'powershell': setup_powershell_env,
+    'pwsh': setup_powershell_env,
 }
 
 ENV_SERIALIZERS: dict[str, Callable[[dict[str, str]], str]] = {
@@ -262,13 +279,13 @@ ENV_SERIALIZERS: dict[str, Callable[[dict[str, str]], str]] = {
     'fish': fish_serialize_env,
 }
 
-QUOTERES = {'fish': as_fish_str_literal}
+QUOTERES = {'fish': as_fish_str_literal, 'powershell': as_powershell_str_literal, 'pwsh': as_powershell_str_literal}
 
 
 def get_supported_shell_name(path: str) -> str | None:
     name = os.path.basename(path)
     if name.lower().endswith('.exe'):
-        name = name.rpartition('.')[0]
+        name = name.rpartition('.')[0].lower()  # names are not case sensitive on Windows
     if name.startswith('-'):
         name = name[1:]
     return name if name in ENV_MODIFIERS else None

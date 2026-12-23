@@ -1165,6 +1165,8 @@ def path_from_osc7_url(url: str | bytes) -> str:
         from urllib.parse import unquote, urlparse
 
         ans = unquote(urlparse(url).path)
+    if is_windows and ans.startswith('/') and (ans[1:3].endswith(':') and ans[1:2].isalpha() or ans.startswith('/\\\\')):
+        ans = ans[1:]  # /C:/path is C:/path and /\\server\share is \\server\share
     # We cannot allow NUL in ans as it breaks storing the path in session files
     return ans.replace('\0', '')
 

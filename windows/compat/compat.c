@@ -98,6 +98,14 @@ explicit_bzero(void *s, size_t n) {
 }
 
 // Files {{{
+// POSIX code expects files to be binary, fopen(path, "r") included, so make
+// that the default of the C runtime, for the whole process. Python always
+// gives the mode of the files it opens.
+__attribute__((constructor)) static void
+set_binary_mode(void) {
+    _set_fmode(_O_BINARY);
+}
+
 int
 compat_open(const char *path, int flags, ...) {
     int mode = 0;

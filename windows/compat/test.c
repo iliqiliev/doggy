@@ -53,6 +53,15 @@ main(void) {
     check(access(tmp, F_OK) == 0);
     close(fd);
     check(access(tmp, F_OK) != 0);
+    // fopen() opens files in binary mode by default
+    FILE *bf = fopen("compat-test-binary", "w");
+    check(bf && fputs("a\nb\x1a" "c", bf) >= 0);
+    fclose(bf);
+    bf = fopen("compat-test-binary", "r");
+    check(bf && fread(buf, 1, sizeof(buf), bf) == 5);
+    fclose(bf);
+    unlink("compat-test-binary");
+
     // open() as POSIX code expects it
     const char *uname = "compat-test-\xd0\x97\xd0\xb4\xd1\x80\xd0\xb0\xd0\xb2\xd0\xb5\xd0\xb9"; // Здравей, in UTF-8
     fd = open(uname, O_CREAT | O_EXCL | O_RDWR, 0600);

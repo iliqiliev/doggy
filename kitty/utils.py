@@ -1296,6 +1296,26 @@ def timed_debug_print(*a: Any, sep: str = ' ', end: str = '\n') -> None:
     _timed_debug_print(sep.join(map(str, a)) + end)
 
 
+def ensure_children_have_no_console_windows() -> None:
+    # kitty.exe is a GUI program on Windows. When it has no console, console
+    # programs it runs, such as kitty-slangc, would each get a console window
+    # of their own, unless created with CREATE_NO_WINDOW. Children running in
+    # ConPTY are not affected, they are created in C.
+    import ctypes
+    import subprocess
+
+    if ctypes.windll.kernel32.GetConsoleWindow():  # type: ignore[attr-defined]
+        return
+    orig = subprocess.Popen.__init__
+
+    def init(self: subprocess.Popen[Any], *a: Any, **kw: Any) -> None:
+        if not kw.get('creationflags'):
+            kw['creationflags'] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
+        orig(self, *a, **kw)
+
+    subprocess.Popen.__init__ = init  # type: ignore[method-assign]
+
+
 # Open files so that they are not inherited by child processes
 O_CLOEXEC: int = getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOINHERIT', 0)
 

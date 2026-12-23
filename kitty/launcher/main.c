@@ -351,6 +351,24 @@ reopen_to_null(const char *mode, FILE *stream) {
     }
 }
 
+#ifdef _WIN32
+// kitty.exe is a GUI program, so that no console window is created for it.
+// When run from a console, use that console for output such as from --version
+// or errors, unless the output is redirected.
+static void
+attach_to_parent_console(void) {
+    const bool redirected = GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_UNKNOWN ||
+                            GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN;
+    if (redirected || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    // Input stays with the shell that started kitty
+    if (_fileno(stdout) < 0 || !is_valid_fd(_fileno(stdout))) freopen("CONOUT$", "w", stdout);
+    if (_fileno(stderr) < 0 || !is_valid_fd(_fileno(stderr))) freopen("CONOUT$", "w", stderr);
+    // Start the output on a line of its own, after the prompt of the shell
+    fputs("\n", stderr);
+    fflush(stderr);
+}
+#endif
+
 static bool
 ensure_working_stdio(void) {
 #define C(which, mode)                                      \
@@ -633,6 +651,9 @@ main(int argc_, char *argv_[], char *envp[]) {
         being_tested = true;
         memmove(argv_ + 1, argv_ + 2, (--argc_ - 1) * sizeof(argv_[0]));
     }
+#ifdef _WIN32
+    attach_to_parent_console();
+#endif
     if (!ensure_working_stdio()) return 1;
     char exe[PATH_MAX + 1] = {0};
     if (!read_exe_path(exe, sizeof(exe))) return 1;

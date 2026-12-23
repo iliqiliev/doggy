@@ -498,13 +498,23 @@ class FirstWindowExitCode:
         hangup_sent = False
         deadline = time_monotonic() + timeout
         while True:
-            try:
-                pid, wait_status = os.waitpid(self.pid, os.WNOHANG)
-            except ChildProcessError:
-                log_error(f'The exit code of the program in the first window (pid: {self.pid}) is not available')
-                return 1
-            if pid:
-                return exit_code_of_wait_status(wait_status)
+            if is_windows:
+                # The program was ended when its ConPTY was closed, with its
+                # window or by the I/O thread when it stopped
+                from .fast_data_types import win32_reap_child
+
+                while (r := win32_reap_child())[0]:
+                    if r[0] == self.pid:
+                        return exit_code_of_wait_status(r[1])
+                hangup_sent = True
+            else:
+                try:
+                    pid, wait_status = os.waitpid(self.pid, os.WNOHANG)
+                except ChildProcessError:
+                    log_error(f'The exit code of the program in the first window (pid: {self.pid}) is not available')
+                    return 1
+                if pid:
+                    return exit_code_of_wait_status(wait_status)
             if not hangup_sent:
                 # The program is still running. The I/O thread hangs up the
                 # programs in all windows when it stops, but the first window

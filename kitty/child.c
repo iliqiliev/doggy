@@ -40,6 +40,13 @@ string_list(PyObject *src) {
 }
 
 static PyObject *
+win32_reap_child_py(PyObject *self UNUSED, PyObject *args UNUSED) {
+    int status = 0;
+    const pid_t pid = win32_reap_child(&status);
+    return Py_BuildValue("li", (long)pid, status);
+}
+
+static PyObject *
 spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     const char *exe, *cwd;
     PyObject *argv_p, *env_p;
@@ -176,6 +183,10 @@ static PyMethodDef module_methods[] = {
     {"win32_descendants", (PyCFunction)win32_descendants_py, METH_O,
      "win32_descendants(pid) -> [(pid, name of the executable), ...]\n\n"
      "The processes started by the process with this pid and by those they started, parents before children."},
+    {"win32_reap_child", (PyCFunction)win32_reap_child_py, METH_NOARGS,
+     "win32_reap_child() -> (pid, wait_status)\n\n"
+     "As os.waitpid(-1, os.WNOHANG) for the children started by spawn_in_conpty(), only after the ChildMonitor has stopped,\n"
+     "as it reaps them while it runs."},
     {"spawn_in_conpty", (PyCFunction)spawn_in_conpty, METH_VARARGS,
      "spawn_in_conpty(exe, cwd, argv, env, cols, rows, stdin_handle=0, extra_handle=0) -> (pid, pty_fd)\n\n"
      "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor.\n"

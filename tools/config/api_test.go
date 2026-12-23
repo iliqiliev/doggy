@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -107,7 +108,11 @@ geninclude g.py
 
 func TestGlobinclude(t *testing.T) {
 	// the directory the patterns are relative to is not itself a pattern
-	base := filepath.Join(t.TempDir(), "c{o}n[f]*")
+	name := "c{o}n[f]*"
+	if runtime.GOOS == "windows" { // where * cannot be in file names
+		name = "c{o}n[f]"
+	}
+	base := filepath.Join(t.TempDir(), name)
 	w := func(path string) {
 		full_path := filepath.Join(base, path)
 		if err := os.MkdirAll(filepath.Dir(full_path), 0o700); err != nil {

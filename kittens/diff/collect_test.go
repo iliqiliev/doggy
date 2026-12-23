@@ -95,7 +95,7 @@ func TestDiffCollectRenames(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	expected := []string{"rename a c", "removal b", "rename d e", "removal f/LICENSE", "rename g/COPYING h/COPYING"}
+	expected := []string{"rename a c", "removal b", "rename d e", "removal " + filepath.FromSlash("f/LICENSE"), "rename " + filepath.FromSlash("g/COPYING h/COPYING")}
 	if diff := cmp.Diff(expected, actual); diff != "" {
 		t.Fatal(diff)
 	}

@@ -946,7 +946,8 @@ def conf_parsing(self):
         print('selection_foreground blue', file=f)
     opts = p(f'globinclude {self.tdir}/aglob/**/*.conf', num_err=0)
     self.ae(opts.selection_foreground, to_color('blue'))
-    with patch.dict(os.environ, {'HOME': self.tdir}):
+    # (~ is USERPROFILE on Windows)
+    with patch.dict(os.environ, {'HOME': self.tdir, 'USERPROFILE': self.tdir}):
         opts = p('globinclude ~/aglob/*/x.conf', num_err=0)
     self.ae(opts.selection_foreground, to_color('blue'))
 

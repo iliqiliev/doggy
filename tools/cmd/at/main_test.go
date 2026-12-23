@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/kovidgoyal/kitty/tools/crypto"
 	"github.com/kovidgoyal/kitty/tools/utils"
-	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,7 +118,7 @@ func TestGetPasswordTrimming(t *testing.T) {
 		}
 		w.Close()
 		// get_password() closes the fd so give it a copy
-		fd, err := unix.Dup(int(r.Fd()))
+		fd, err := dup_for_password(r.Fd())
 		if err != nil {
 			t.Fatal(err)
 		}

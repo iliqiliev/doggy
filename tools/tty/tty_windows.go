@@ -318,6 +318,45 @@ func (self *Term) read_input_records() error {
 	return nil
 }
 
+// The input that query_pixel_size() read that was not its responses, such as
+// the responses to the queries of the program, which the next read returns
+var pushed_back struct {
+	sync.Mutex
+	data []byte
+}
+
+// pushed_back_event is signaled while there is pushed back input, so that a
+// reader that is already waiting gets it
+var pushed_back_event = sync.OnceValue(func() windows.Handle {
+	h, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return 0
+	}
+	return h
+})
+
+func push_back_input(data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	pushed_back.Lock()
+	defer pushed_back.Unlock()
+	pushed_back.data = append(pushed_back.data, data...)
+	if h := pushed_back_event(); h != 0 {
+		_ = windows.SetEvent(h)
+	}
+}
+
+func take_pushed_back_input() (ans []byte) {
+	pushed_back.Lock()
+	defer pushed_back.Unlock()
+	ans, pushed_back.data = pushed_back.data, nil
+	if h := pushed_back_event(); h != 0 {
+		_ = windows.ResetEvent(h)
+	}
+	return
+}
+
 // WaitForInput waits until there are characters to read, cancel is signaled,
 // or the timeout, negative for none, expires. Returns whether there are characters.
 func (self *Term) WaitForInput(cancel windows.Handle, timeout time.Duration) (bool, error) {
@@ -328,10 +367,17 @@ func (self *Term) WaitForInput(cancel windows.Handle, timeout time.Duration) (bo
 		deadline = time.Now().Add(timeout)
 	}
 	handles := []windows.Handle{self.InputHandle()}
+	if h := pushed_back_event(); h != 0 {
+		handles = append(handles, h)
+	}
 	if cancel != 0 {
 		handles = append(handles, cancel)
 	}
 	for len(self.pending) == 0 {
+		if d := take_pushed_back_input(); len(d) > 0 {
+			self.pending = append(self.pending, d...)
+			break
+		}
 		wait := uint32(windows.INFINITE)
 		if timeout >= 0 {
 			wait = uint32(max(0, time.Until(deadline).Milliseconds()))
@@ -340,15 +386,16 @@ func (self *Term) WaitForInput(cancel windows.Handle, timeout time.Duration) (bo
 		if err != nil {
 			return false, fmt.Errorf("WaitForMultipleObjects() failed with error: %w", err)
 		}
-		switch event {
-		case windows.WAIT_OBJECT_0:
+		switch {
+		case event == windows.WAIT_OBJECT_0:
 			if err = self.read_input_records(); err != nil {
 				return false, err
 			}
-		case uint32(windows.WAIT_TIMEOUT):
+		case event == uint32(windows.WAIT_TIMEOUT):
 			return false, nil
-		default: // cancelled
+		case cancel != 0 && event == windows.WAIT_OBJECT_0+uint32(len(handles)-1):
 			return false, nil
+		default: // pushed back input, taken above
 		}
 	}
 	return true, nil
@@ -422,11 +469,18 @@ func query_pixel_size() (width, height int, ok bool) {
 		}
 		received = append(received, buf[:term.take_pending(buf)]...)
 	}
-	if m := pixel_size_response().FindSubmatch(received); m != nil {
-		height, _ = strconv.Atoi(string(m[1]))
-		width, _ = strconv.Atoi(string(m[2]))
+	if loc := pixel_size_response().FindSubmatchIndex(received); loc != nil {
+		height, _ = strconv.Atoi(string(received[loc[2]:loc[3]]))
+		width, _ = strconv.Atoi(string(received[loc[4]:loc[5]]))
 		ok = width > 0 && height > 0
+		received = append(received[:loc[0]:loc[0]], received[loc[1]:]...)
 	}
+	if loc := da1_response().FindIndex(received); loc != nil {
+		received = append(received[:loc[0]:loc[0]], received[loc[1]:]...)
+	}
+	// Anything else is input for the program, such as the responses to its
+	// own queries, which arrived while the console was read here
+	push_back_input(received)
 	return
 }
 

@@ -112,6 +112,10 @@ Win32Process *win32_descendants(unsigned long pid, size_t *count);
 // trailing separator, except at the root of a drive. Returns false with the
 // error in win32_last_error_message() when the process cannot be opened.
 bool win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t **cmdline);
+// The environment block of the process with this pid, NAME=VALUE strings
+// each ending with a nul, with *len the number of characters, to free(), or
+// NULL with the error in win32_last_error_message().
+wchar_t *win32_process_environment(unsigned long pid, size_t *len);
 // Whether the owner of the kernel object of this handle, which must have
 // READ_CONTROL access, is the user of this process or the default owner of
 // the objects it creates, which for elevated administrators is the

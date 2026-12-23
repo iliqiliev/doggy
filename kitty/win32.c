@@ -1125,6 +1125,12 @@ win32_remove_notification_icon(void) {
 // Process tree {{{
 // The start of RTL_USER_PROCESS_PARAMETERS, most of which winternl.h leaves out
 typedef struct {
+    USHORT Flags, Length;
+    ULONG TimeStamp;
+    STRING DosPath;
+} DriveLetterCurrentDirectory;
+
+typedef struct {
     ULONG MaximumLength, Length, Flags, DebugFlags;
     HANDLE ConsoleHandle;
     ULONG ConsoleFlags;
@@ -1132,7 +1138,24 @@ typedef struct {
     UNICODE_STRING CurrentDirectoryPath;
     HANDLE CurrentDirectoryHandle;
     UNICODE_STRING DllPath, ImagePathName, CommandLine;
+    PVOID Environment;
+    ULONG StartingX, StartingY, CountX, CountY, CountCharsX, CountCharsY, FillAttribute, WindowFlags, ShowWindowFlags;
+    UNICODE_STRING WindowTitle, DesktopInfo, ShellInfo, RuntimeData;
+    DriveLetterCurrentDirectory CurrentDirectories[32];
+    ULONG_PTR EnvironmentSize; // in bytes, since Windows 7
 } ProcessParameters;
+
+// The parameters of the process, from its PEB
+static bool
+read_process_parameters(HANDLE process, ProcessParameters *params) {
+    PROCESS_BASIC_INFORMATION pbi;
+    ULONG n;
+    PVOID params_address = NULL;
+    SIZE_T read;
+    return NtQueryInformationProcess(process, ProcessBasicInformation, &pbi, sizeof(pbi), &n) >= 0 && pbi.PebBaseAddress &&
+           ReadProcessMemory(process, (char *)pbi.PebBaseAddress + offsetof(PEB, ProcessParameters), &params_address, sizeof(params_address), &read) &&
+           params_address && ReadProcessMemory(process, params_address, params, sizeof(*params), &read) && read == sizeof(*params);
+}
 
 static wchar_t *
 read_remote_string(HANDLE process, const UNICODE_STRING *s) {
@@ -1184,15 +1207,8 @@ win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t **cm
         if (QueryFullProcessImageNameW(process, 0, buf, &sz)) *exe = _wcsdup(buf);
     }
     if (cwd || cmdline) {
-        // The process parameters are in the PEB of the process
-        PROCESS_BASIC_INFORMATION pbi;
-        ULONG n;
-        PVOID params_address = NULL;
         ProcessParameters params;
-        SIZE_T read;
-        if (NtQueryInformationProcess(process, ProcessBasicInformation, &pbi, sizeof(pbi), &n) >= 0 && pbi.PebBaseAddress &&
-            ReadProcessMemory(process, (char *)pbi.PebBaseAddress + offsetof(PEB, ProcessParameters), &params_address, sizeof(params_address), &read) &&
-            params_address && ReadProcessMemory(process, params_address, &params, sizeof(params), &read) && read == sizeof(params)) {
+        if (read_process_parameters(process, &params)) {
             if (cwd && (*cwd = read_remote_string(process, &params.CurrentDirectoryPath))) {
                 size_t len = wcslen(*cwd);
                 if (len > 3 && ((*cwd)[len - 1] == L'\\' || (*cwd)[len - 1] == L'/')) (*cwd)[len - 1] = 0;
@@ -1202,6 +1218,34 @@ win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t **cm
     }
     CloseHandle(process);
     return true;
+}
+
+wchar_t *
+win32_process_environment(unsigned long pid, size_t *len) {
+    *len = 0;
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!process) {
+        set_error_message("OpenProcess() failed", GetLastError());
+        return NULL;
+    }
+    wchar_t *ans = NULL;
+    ProcessParameters params;
+    if (!read_process_parameters(process, &params)) set_error_message("Failed to read the parameters of the process", GetLastError());
+    else if (!params.Environment || params.EnvironmentSize < sizeof(wchar_t) || params.EnvironmentSize > 64 * 1024 * 1024)
+        set_error_message("The process has no environment block", ERROR_INVALID_DATA);
+    else if (!(ans = calloc(params.EnvironmentSize / sizeof(wchar_t) + 2, sizeof(wchar_t)))) set_error_message("Out of memory", ERROR_OUTOFMEMORY);
+    else {
+        SIZE_T read = 0;
+        // The block can change while it is read, the double nul at its end is
+        // added in case it was cut
+        if (!ReadProcessMemory(process, params.Environment, ans, params.EnvironmentSize, &read) || !read) {
+            set_error_message("Failed to read the environment of the process", GetLastError());
+            free(ans);
+            ans = NULL;
+        } else *len = read / sizeof(wchar_t);
+    }
+    CloseHandle(process);
+    return ans;
 }
 
 static bool

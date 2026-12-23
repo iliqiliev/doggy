@@ -1069,6 +1069,9 @@ def win32_unix_listen(path: str) -> int:
 def win32_process_info(pid: int) -> tuple[str | None, str | None, list[str] | None]:
     pass
 
+def win32_process_environment(pid: int) -> str:
+    pass
+
 def win32_unix_send(path: str, data: bytes) -> None:
     pass
 

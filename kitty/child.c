@@ -200,6 +200,21 @@ win32_process_info_py(PyObject *self UNUSED, PyObject *pid_) {
 }
 
 static PyObject *
+win32_process_environment_py(PyObject *self UNUSED, PyObject *pid_) {
+    const unsigned long pid = PyLong_AsUnsignedLong(pid_);
+    if (PyErr_Occurred()) return NULL;
+    wchar_t *env;
+    size_t len;
+    Py_BEGIN_ALLOW_THREADS;
+    env = win32_process_environment(pid, &len);
+    Py_END_ALLOW_THREADS;
+    if (!env) return PyErr_Format(PyExc_OSError, "%s", win32_last_error_message());
+    PyObject *ans = PyUnicode_FromWideChar(env, len);
+    free(env);
+    return ans;
+}
+
+static PyObject *
 win32_unix_send_py(PyObject *self UNUSED, PyObject *args) {
     const char *path, *data;
     Py_ssize_t sz;
@@ -244,6 +259,10 @@ static PyMethodDef module_methods[] = {
      METH_O,
      "win32_process_info(pid) -> (path of the executable, current directory, command line as a list)\n\n"
      "Any of them is None when it cannot be read."},
+    {"win32_process_environment",
+     (PyCFunction)win32_process_environment_py,
+     METH_O,
+     "win32_process_environment(pid) -> The environment block of the process, NAME=VALUE strings separated by nuls"},
     {"win32_unix_send",
      (PyCFunction)win32_unix_send_py,
      METH_VARARGS,

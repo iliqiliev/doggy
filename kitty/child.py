@@ -86,7 +86,7 @@ if is_macos:
             return total
         return -1
 elif is_windows:
-    from kitty.fast_data_types import win32_descendants, win32_process_info
+    from kitty.fast_data_types import win32_descendants, win32_process_environment, win32_process_info
 
     def cmdline_of_pid(pid: int) -> list[str]:
         if ans := win32_process_info(pid)[2]:
@@ -106,7 +106,7 @@ elif is_windows:
         raise OSError(f'Failed to read the executable of the process: {pid}')
 
     def _environ_of_process(pid: int) -> str:
-        raise OSError('Reading the environment of other processes is not supported on Windows')
+        return win32_process_environment(pid)
 
     def process_group_map() -> DefaultDict[int, list[int]]:
         return defaultdict(list)  # there are no process groups

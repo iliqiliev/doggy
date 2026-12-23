@@ -856,6 +856,7 @@ win32_spawn(
     unsigned rows,
     void *stdin_handle,
     void *extra_handle,
+    bool inherit_cursor,
     int *pty_fd) {
     InitOnceExecuteOnce(&conpty_once, load_conpty, NULL, NULL);
     if (!conpty.create) {
@@ -900,7 +901,8 @@ win32_spawn(
     if (fd < 0) fail("Failed to create the pipes for ConPTY", GetLastError(), errno);
     Pipe *p = lookup_kind(fd, PIPE);
     const HRESULT hr =
-        conpty.create((COORD){(SHORT)(cols > 32767 ? 32767 : cols), (SHORT)(rows > 32767 ? 32767 : rows)}, d.their_input, d.their_output, 0, &p->pc);
+        conpty.create((COORD){(SHORT)(cols > 32767 ? 32767 : cols), (SHORT)(rows > 32767 ? 32767 : rows)}, d.their_input, d.their_output,
+        inherit_cursor ? PSEUDOCONSOLE_INHERIT_CURSOR : 0, &p->pc);
     if (FAILED(hr)) {
         win32_pipe_close(fd);
         fail("CreatePseudoConsole() failed", (DWORD)hr, EIO);

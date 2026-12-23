@@ -1102,6 +1102,7 @@ def spawn_in_conpty(
     rows: int,
     stdin_handle: int = 0,
     extra_handle: int = 0,
+    inherit_cursor: bool = False,
 ) -> tuple[int, int]:
     pass
 

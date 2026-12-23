@@ -88,7 +88,10 @@ int win32_pipe_close(int fd);
 // stdin_handle, when not NULL, is an inheritable handle that becomes the standard
 // input of the child, its output still goes to ConPTY. extra_handle, when not
 // NULL, is another inheritable handle for the child, such as the socket for
-// remote control. These are the only handles the child inherits.
+// remote control. These are the only handles the child inherits. When
+// inherit_cursor is true, ConPTY asks the terminal where the cursor is and
+// waits for the answer before showing any output of the child, which then
+// starts there, below the output already on the screen.
 pid_t win32_spawn(
     const char *exe,
     const char *const *argv,
@@ -98,6 +101,7 @@ pid_t win32_spawn(
     unsigned rows,
     void *stdin_handle,
     void *extra_handle,
+    bool inherit_cursor,
     int *pty_fd);
 typedef struct {
     unsigned long pid;

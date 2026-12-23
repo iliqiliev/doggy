@@ -535,7 +535,11 @@ class BaseChild:
         startup_command_via_shell_integration: Sequence[str] | str = (),
         launch_request: Optional['LaunchRequest'] = None,
         expand_cwd: bool = True,
+        inherit_cursor: bool = False,
     ):
+        # On Windows, ConPTY is told where the cursor is, for the output that
+        # is already on the screen, such as restored scrollback
+        self.inherit_cursor = inherit_cursor
         self.is_clone_launch = is_clone_launch
         self.launch_request = launch_request
         self.id = next(child_counter)
@@ -940,7 +944,7 @@ class Child(BaseChild):
         # The socket handle for remote control, see Boss.add_fd_based_remote_control()
         rc_handle = max(0, self.remote_control_fd)
         if stdin is None:
-            pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, 0, rc_handle)
+            pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, 0, rc_handle, self.inherit_cursor)
         else:
             import msvcrt
 
@@ -948,7 +952,7 @@ class Child(BaseChild):
             try:
                 stdin_handle = msvcrt.get_osfhandle(stdin_read_fd)
                 os.set_handle_inheritable(stdin_handle, True)
-                pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, stdin_handle, rc_handle)
+                pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, stdin_handle, rc_handle, self.inherit_cursor)
             except BaseException:
                 os.close(stdin_write_fd)
                 raise

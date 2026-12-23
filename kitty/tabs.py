@@ -1243,6 +1243,7 @@ class Tab:  # {{{
         expand_cwd: bool = True,
         domain: str | None = None,
         domain_window: DomainWindow = DomainWindow(),
+        inherit_cursor: bool = False,
     ) -> BaseChild:
         check_for_suitability = True
         runs_on_other_computer = bool(domain) and is_remote_domain(domain or '')
@@ -1317,6 +1318,7 @@ class Tab:  # {{{
             startup_command_via_shell_integration=startup_command_via_shell_integration,
             launch_request=launch_request,
             expand_cwd=expand_cwd,
+            inherit_cursor=inherit_cursor,
         )
         if domain and isinstance(ans, DomainChild):
             ans.domain = get_boss().domains.get(domain)
@@ -1461,6 +1463,8 @@ class Tab:  # {{{
             expand_cwd=expand_cwd,
             domain=domain,
             domain_window=domain_window,
+            # the shell starts below the restored scrollback
+            inherit_cursor=bool(restored_scrollback),
         )
         window = Window(
             self,

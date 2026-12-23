@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -16,6 +17,9 @@ func TestFileMetadataPreviewSanitizesNames(t *testing.T) {
 	evil := "x\x1b]52;c;aGFja2Vk\x07\ny"
 	path := filepath.Join(dir, evil)
 	if err := os.Mkdir(path, 0o755); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows does not allow control codes in file names")
+		}
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(path, evil+".\x1b[31m"), nil, 0o644); err != nil {

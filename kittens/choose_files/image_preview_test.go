@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -257,11 +258,9 @@ func TestImagePreviewRendersSymlinkTarget(t *testing.T) {
 //kitty:race
 func TestCmdPreviewConcurrentRendering(t *testing.T) {
 	dir := t.TempDir()
-	script := filepath.Join(dir, "preview.sh")
-	body := "#!/bin/sh\nIFS= read -r content < \"$2\"\nprintf '{\"lines\":[\"%s\",\"%s\"]}\\n' \"$1\" \"$content\"\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	script := write_preview_script(t, dir,
+		"IFS= read -r content < \"$2\"\nprintf '{\"lines\":[\"%s\",\"%s\"]}\\n' \"$1\" \"$content\"\n",
+		"set /p content=<\"%~2\"\necho {\"lines\":[\"%~1\",\"%content%\"]}\n")
 	// Configured preview commands can have spare capacity shared by workers.
 	backing := []string{script, "fixed argument", "unused"}
 	renderer := cmd_renderer{cmdline: backing[:2]}
@@ -328,6 +327,19 @@ func render_through_cache(t *testing.T, path, cache_dir string, renderer Preview
 
 // count_runs returns the number of lines in path, used to count how many
 // times a stub program was run.
+// Write the preview command, a shell script, or a batch file on Windows
+func write_preview_script(t *testing.T, dir, sh, cmd string) string {
+	t.Helper()
+	script, body := filepath.Join(dir, "preview.sh"), "#!/bin/sh\n"+sh
+	if runtime.GOOS == "windows" {
+		script, body = filepath.Join(dir, "preview.cmd"), "@echo off\r\n"+strings.ReplaceAll(cmd, "\n", "\r\n")
+	}
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return script
+}
+
 func count_runs(t *testing.T, path string) int {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -351,6 +363,9 @@ func (f fake_ffmpeg) valid_thumbnail() string { return f.dir }
 // format registered with the real image loader, so decodes can be counted.
 func install_fake_ffmpeg(t *testing.T) fake_ffmpeg {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake ffmpeg and ffprobe are shell scripts")
+	}
 	dir := t.TempDir()
 	f := fake_ffmpeg{dir: dir, video: filepath.Join(dir, "video.mp4"), runs_log: filepath.Join(dir, "ffmpeg-runs"), decodes: &atomic.Int32{}}
 	thumbnail := image.NewNRGBA(image.Rect(0, 0, 2, 1))
@@ -454,11 +469,9 @@ func TestFFMpegPreviewDiskCache(t *testing.T) {
 func TestCmdPreviewDiskCache(t *testing.T) {
 	dir := t.TempDir()
 	runs_log := filepath.Join(dir, "runs")
-	script := filepath.Join(dir, "preview.sh")
-	body := fmt.Sprintf("#!/bin/sh\necho run >> '%s'\nprintf '{\"lines\":[\"hello\"],\"title_extra\":\"extra\"}'\n", runs_log)
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	script := write_preview_script(t, dir,
+		fmt.Sprintf("echo run >> '%s'\nprintf '{\"lines\":[\"hello\"],\"title_extra\":\"extra\"}'\n", runs_log),
+		fmt.Sprintf("echo run>> \"%s\"\necho {\"lines\":[\"hello\"],\"title_extra\":\"extra\"}\n", runs_log))
 	path := filepath.Join(dir, "file.txt")
 	if err := os.WriteFile(path, []byte("contents"), 0o600); err != nil {
 		t.Fatal(err)
@@ -500,15 +513,13 @@ func TestCmdPreviewDiskCacheSymlinks(t *testing.T) {
 
 	runs_log := filepath.Join(dir, "runs")
 	t.Setenv("KITTY_TEST_CMD_PREVIEW_RUNS", runs_log)
-	script := filepath.Join(dir, "preview.sh")
-	body := `#!/bin/sh
-echo run >> "$KITTY_TEST_CMD_PREVIEW_RUNS"
+	script := write_preview_script(t, dir, `echo run >> "$KITTY_TEST_CMD_PREVIEW_RUNS"
 IFS= read -r target < "$1"
 printf '{"lines":["%s:%s"]}\n' "${1##*/}" "$target"
-`
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+`, `echo run>> "%KITTY_TEST_CMD_PREVIEW_RUNS%"
+set /p target=<"%~1"
+echo {"lines":["%~nx1:%target%"]}
+`)
 	cache_dir := filepath.Join(dir, "cache")
 	renderer := cmd_renderer{cmdline: []string{script}}
 	check := func(path, target string) {
@@ -539,14 +550,11 @@ func TestCmdPreviewDiskCacheCommandChange(t *testing.T) {
 	dir := t.TempDir()
 	runs_log := filepath.Join(dir, "runs")
 	t.Setenv("KITTY_TEST_CMD_PREVIEW_RUNS", runs_log)
-	script := filepath.Join(dir, "preview.sh")
-	body := `#!/bin/sh
-echo run >> "$KITTY_TEST_CMD_PREVIEW_RUNS"
+	script := write_preview_script(t, dir, `echo run >> "$KITTY_TEST_CMD_PREVIEW_RUNS"
 printf '{"lines":["%s"]}\n' "$1"
-`
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+`, `echo run>> "%KITTY_TEST_CMD_PREVIEW_RUNS%"
+echo {"lines":["%~1"]}
+`)
 	path := filepath.Join(dir, "file.txt")
 	if err := os.WriteFile(path, []byte("contents"), 0o600); err != nil {
 		t.Fatal(err)
@@ -567,11 +575,8 @@ printf '{"lines":["%s"]}\n' "$1"
 
 func TestCmdPreviewInvalidJSON(t *testing.T) {
 	dir := t.TempDir()
-	script := filepath.Join(dir, "preview.sh")
 	// A type error still populates image, which must not hide the decode error.
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '{\"image\":\"/nonexistent.png\",\"lines\":7}'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	script := write_preview_script(t, dir, "printf '{\"image\":\"/nonexistent.png\",\"lines\":7}'\n", "echo {\"image\":\"/nonexistent.png\",\"lines\":7}\n")
 	_, _, _, err := cmd_renderer{cmdline: []string{script}}.Render(filepath.Join(dir, "file.txt"))
 	if err == nil || !strings.Contains(err.Error(), "could not decode JSON") {
 		t.Fatalf("expected a JSON decode error, got: %v", err)

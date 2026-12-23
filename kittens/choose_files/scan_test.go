@@ -62,6 +62,14 @@ func (n node) Info() (fs.FileInfo, error) {
 	return nil, fmt.Errorf("Info() not implemented")
 }
 
+// The paths in the separators of the OS
+func from_slash(paths ...string) []string {
+	if paths == nil {
+		return nil
+	}
+	return utils.Map(filepath.FromSlash, paths)
+}
+
 func random_name(r *rand.Rand) string {
 	length := 3 + r.Intn(23)
 	bytes := make([]byte, length)
@@ -92,6 +100,8 @@ func (n node) dir_entries() []fs.DirEntry {
 }
 
 func (n node) ReadFile(name string) ([]byte, error) {
+	// the tree is on the drive of the working directory on Windows
+	name = strings.TrimPrefix(name, filepath.VolumeName(name))
 	if name == string(os.PathSeparator) {
 		return nil, fs.ErrNotExist
 	}
@@ -107,6 +117,8 @@ func (n node) ReadFile(name string) ([]byte, error) {
 }
 
 func (n node) ReadDir(name string) ([]fs.DirEntry, error) {
+	// the tree is on the drive of the working directory on Windows
+	name = strings.TrimPrefix(name, filepath.VolumeName(name))
 	if name == string(os.PathSeparator) {
 		return n.dir_entries(), nil
 	}
@@ -153,7 +165,7 @@ func TestChooseFilesIgnore(t *testing.T) {
 	}}
 	r := func(respect_ignores bool, expected string) {
 		ch := make(chan bool)
-		s := new_filesystem_scanner("/", ch, nil)
+		s := new_filesystem_scanner(string(os.PathSeparator), ch, nil)
 		s.dir_reader = root.ReadDir
 		s.file_reader = root.ReadFile
 		s.global_gitignore = ignorefiles.NewGitignore()
@@ -173,7 +185,7 @@ func TestChooseFilesIgnore(t *testing.T) {
 		}
 		ci := CollectionIndex{}
 		actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&ci))
-		if diff := cmp.Diff(strings.Split(expected, ` `), actual); diff != "" {
+		if diff := cmp.Diff(from_slash(strings.Split(expected, ` `)...), actual); diff != "" {
 			t.Fatalf("Incorrect ignoring:\n%s", diff)
 		}
 	}
@@ -193,11 +205,11 @@ func TestChooseFilesMaxDepth(t *testing.T) {
 	}}
 	r := func(max_depth uint64, expected string, expected_dirs ...string) {
 		ch := make(chan bool)
-		s := new_filesystem_scanner("/", ch, nil)
+		s := new_filesystem_scanner(string(os.PathSeparator), ch, nil)
 		s.max_depth = max_depth
 		var dirs []string
 		s.dir_reader = func(path string) ([]fs.DirEntry, error) {
-			dirs = append(dirs, path)
+			dirs = append(dirs, strings.TrimPrefix(path, filepath.VolumeName(path)))
 			return root.ReadDir(path)
 		}
 		s.file_reader = root.ReadFile
@@ -209,10 +221,10 @@ func TestChooseFilesMaxDepth(t *testing.T) {
 		}
 		ci := CollectionIndex{}
 		actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&ci))
-		if diff := cmp.Diff(strings.Split(expected, ` `), actual); diff != "" {
+		if diff := cmp.Diff(from_slash(strings.Split(expected, ` `)...), actual); diff != "" {
 			t.Fatalf("Incorrect entries at max_depth=%d:\n%s", max_depth, diff)
 		}
-		if diff := cmp.Diff(expected_dirs, dirs); diff != "" {
+		if diff := cmp.Diff(from_slash(expected_dirs...), dirs); diff != "" {
 			t.Fatalf("Incorrect directories scanned at max_depth=%d:\n%s", max_depth, diff)
 		}
 	}
@@ -263,7 +275,7 @@ func TestChooseFilesScoring(t *testing.T) {
 		wg.Add(1)
 		s.Change_query(query)
 		wg.Wait()
-		if diff := cmp.Diff(expected, results()); diff != "" {
+		if diff := cmp.Diff(from_slash(expected...), results()); diff != "" {
 			t.Fatalf("Query less scoring failed\n%s", diff)
 		}
 	}
@@ -278,7 +290,7 @@ func TestChooseFilesScoring(t *testing.T) {
 		wg.Add(1)
 		s.Change_filter(*f)
 		wg.Wait()
-		if diff := cmp.Diff(expected, results()); diff != "" {
+		if diff := cmp.Diff(from_slash(expected...), results()); diff != "" {
 			t.Fatalf("filter %s failed\n%s", filter, diff)
 		}
 	}
@@ -435,10 +447,10 @@ func TestChooseFilesDirectorySymlinks(t *testing.T) {
 			}
 			slices.Sort(actual)
 			slices.Sort(selected)
-			if diff := cmp.Diff(tc.want, actual); diff != "" {
+			if diff := cmp.Diff(from_slash(tc.want...), actual); diff != "" {
 				t.Errorf("wrong choices:\n%s", diff)
 			}
-			if diff := cmp.Diff(tc.selected, selected); diff != "" {
+			if diff := cmp.Diff(from_slash(tc.selected...), selected); diff != "" {
 				t.Errorf("wrong selectable choices:\n%s", diff)
 			}
 		})

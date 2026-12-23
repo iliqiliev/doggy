@@ -6,7 +6,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import Optional
 
-from .constants import is_macos
+from .constants import is_macos, is_windows
 
 functional_key_name_aliases: dict[str, str] = {
     'ESC': 'ESCAPE',
@@ -58,7 +58,7 @@ def null_lookup(name: str, case_sensitive: bool = False) -> int | None:
     return None
 
 
-if is_macos:
+if is_macos or is_windows:  # where keys have no xkb names
 
     def get_key_name_lookup() -> LookupFunc:
         return null_lookup

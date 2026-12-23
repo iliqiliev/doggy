@@ -11,7 +11,9 @@
 #include <wchar.h>
 #include <windows.h>
 #include <tlhelp32.h>
+#include <winternl.h>
 #include <mmsystem.h>
+#include <shellapi.h>
 
 // Declared by stdlib.h only with _CRT_RAND_S, which is too late to define when
 // stdlib.h was already included, as it is by compat.h
@@ -904,6 +906,87 @@ win32_spawn(
 // }}}
 
 // Process tree {{{
+// The start of RTL_USER_PROCESS_PARAMETERS, most of which winternl.h leaves out
+typedef struct {
+    ULONG MaximumLength, Length, Flags, DebugFlags;
+    HANDLE ConsoleHandle;
+    ULONG ConsoleFlags;
+    HANDLE StandardInput, StandardOutput, StandardError;
+    UNICODE_STRING CurrentDirectoryPath;
+    HANDLE CurrentDirectoryHandle;
+    UNICODE_STRING DllPath, ImagePathName, CommandLine;
+} ProcessParameters;
+
+static wchar_t *
+read_remote_string(HANDLE process, const UNICODE_STRING *s) {
+    if (!s->Buffer || !s->Length || s->Length > 65534) return NULL;
+    wchar_t *ans = calloc(s->Length / sizeof(wchar_t) + 1, sizeof(wchar_t));
+    SIZE_T n = 0;
+    if (ans && (!ReadProcessMemory(process, s->Buffer, ans, s->Length, &n) || n != s->Length)) {
+        free(ans);
+        ans = NULL;
+    }
+    return ans;
+}
+
+wchar_t **
+win32_split_command_line(const wchar_t *cmdline, int *argc) {
+    LPWSTR *argv = CommandLineToArgvW(cmdline, argc);
+    if (!argv) return NULL;
+    // A copy, as LocalFree() is not for callers to know about
+    size_t sz = (*argc + 1) * sizeof(wchar_t *);
+    for (int i = 0; i < *argc; i++) sz += (wcslen(argv[i]) + 1) * sizeof(wchar_t);
+    wchar_t **ans = malloc(sz);
+    if (ans) {
+        wchar_t *p = (wchar_t *)(ans + *argc + 1);
+        for (int i = 0; i < *argc; i++) {
+            ans[i] = p;
+            wcscpy(p, argv[i]);
+            p += wcslen(argv[i]) + 1;
+        }
+        ans[*argc] = NULL;
+    }
+    LocalFree(argv);
+    return ans;
+}
+
+bool
+win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t **cmdline) {
+    if (exe) *exe = NULL;
+    if (cwd) *cwd = NULL;
+    if (cmdline) *cmdline = NULL;
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!process && exe) process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) {
+        set_error_message("OpenProcess() failed", GetLastError());
+        return false;
+    }
+    if (exe) {
+        wchar_t buf[32768];
+        DWORD sz = sizeof(buf) / sizeof(buf[0]);
+        if (QueryFullProcessImageNameW(process, 0, buf, &sz)) *exe = _wcsdup(buf);
+    }
+    if (cwd || cmdline) {
+        // The process parameters are in the PEB of the process
+        PROCESS_BASIC_INFORMATION pbi;
+        ULONG n;
+        PVOID params_address = NULL;
+        ProcessParameters params;
+        SIZE_T read;
+        if (NtQueryInformationProcess(process, ProcessBasicInformation, &pbi, sizeof(pbi), &n) >= 0 && pbi.PebBaseAddress &&
+            ReadProcessMemory(process, (char *)pbi.PebBaseAddress + offsetof(PEB, ProcessParameters), &params_address, sizeof(params_address), &read) &&
+            params_address && ReadProcessMemory(process, params_address, &params, sizeof(params), &read) && read == sizeof(params)) {
+            if (cwd && (*cwd = read_remote_string(process, &params.CurrentDirectoryPath))) {
+                size_t len = wcslen(*cwd);
+                if (len > 3 && ((*cwd)[len - 1] == L'\\' || (*cwd)[len - 1] == L'/')) (*cwd)[len - 1] = 0;
+            }
+            if (cmdline) *cmdline = read_remote_string(process, &params.CommandLine);
+        }
+    }
+    CloseHandle(process);
+    return true;
+}
+
 static bool
 creation_time(DWORD pid, ULONGLONG *ans) {
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);

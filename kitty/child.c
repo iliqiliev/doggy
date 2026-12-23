@@ -82,6 +82,48 @@ win32_descendants_py(PyObject *self UNUSED, PyObject *pid_) {
 }
 
 static PyObject *
+take_wide_string(wchar_t *s) {
+    if (!s) Py_RETURN_NONE;
+    PyObject *ans = PyUnicode_FromWideChar(s, -1);
+    free(s);
+    return ans;
+}
+
+static PyObject *
+win32_process_info_py(PyObject *self UNUSED, PyObject *pid_) {
+    const unsigned long pid = PyLong_AsUnsignedLong(pid_);
+    if (PyErr_Occurred()) return NULL;
+    wchar_t *exe, *cwd, *cmdline;
+    bool ok;
+    Py_BEGIN_ALLOW_THREADS;
+    ok = win32_process_info(pid, &exe, &cwd, &cmdline);
+    Py_END_ALLOW_THREADS;
+    if (!ok) return PyErr_Format(PyExc_OSError, "%s", win32_last_error_message());
+    PyObject *argv = NULL;
+    if (cmdline) {
+        int argc = 0;
+        wchar_t **parts = win32_split_command_line(cmdline, &argc);
+        free(cmdline);
+        if (parts) {
+            argv = PyList_New(argc);
+            for (int i = 0; argv && i < argc; i++) {
+                PyObject *x = PyUnicode_FromWideChar(parts[i], -1);
+                if (!x) Py_CLEAR(argv);
+                else PyList_SET_ITEM(argv, i, x);
+            }
+            free(parts);
+            if (!argv) {
+                free(exe);
+                free(cwd);
+                return NULL;
+            }
+        }
+    }
+    if (!argv) argv = Py_NewRef(Py_None);
+    return Py_BuildValue("NNN", take_wide_string(exe), take_wide_string(cwd), argv);
+}
+
+static PyObject *
 win32_unix_send_py(PyObject *self UNUSED, PyObject *args) {
     const char *path, *data;
     Py_ssize_t sz;
@@ -113,6 +155,9 @@ win32_unix_listen_py(PyObject *self UNUSED, PyObject *args) {
 }
 
 static PyMethodDef module_methods[] = {
+    {"win32_process_info", (PyCFunction)win32_process_info_py, METH_O,
+     "win32_process_info(pid) -> (path of the executable, current directory, command line as a list)\n\n"
+     "Any of them is None when it cannot be read."},
     {"win32_unix_send", (PyCFunction)win32_unix_send_py, METH_VARARGS,
      "win32_unix_send(path, data) -> None\n\nSend data to the AF_UNIX socket at path, which Python on Windows cannot do."},
     {"win32_unix_listen", (PyCFunction)win32_unix_listen_py, METH_VARARGS,

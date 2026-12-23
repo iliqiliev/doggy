@@ -84,7 +84,7 @@ KITTY_CFLAGS = -Wa,-muse-unaligned-vector-move -std=c11 -O2 -g -Wall -Wextra -Wn
 	-fwrapv -pthread -mno-ms-bitfields -fvisibility=hidden -D_GNU_SOURCE -D_WIN32_WINNT=0x0A00 -DNTDDI_VERSION=0x0A00000C -DNDEBUG \
 	-D_FILE_OFFSET_BITS=64 -DBASE64_STATIC_DEFINE -include compat/compat.h -Icompat -I.. -I../kitty -I../3rdparty/base64 \
 	$(shell $(PKG_CONFIG) --cflags $(KITTY_PKGS)) -I$(SYSROOT)/include
-KITTY_LIBS = $(shell $(PKG_CONFIG) --libs $(KITTY_PKGS)) -lgdi32 -lbcrypt -lshell32 -lole32 -luuid -lws2_32 -lwinmm
+KITTY_LIBS = $(shell $(PKG_CONFIG) --libs $(KITTY_PKGS)) -lgdi32 -lbcrypt -lshell32 -lole32 -luuid -lws2_32 -lwinmm -lntdll
 KITTY_SOURCES = $(filter-out $(addprefix ../kitty/,desktop.c macos_process_info.c), $(wildcard ../kitty/*.c)) \
 	../3rdparty/ringbuf/ringbuf.c $(wildcard ../3rdparty/base64/lib/arch/*/codec.c) \
 	../3rdparty/base64/lib/tables/tables.c ../3rdparty/base64/lib/codec_choose.c ../3rdparty/base64/lib/lib.c

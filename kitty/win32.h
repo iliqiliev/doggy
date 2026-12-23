@@ -98,6 +98,15 @@ typedef struct {
 // The processes started by the process with this pid and by those they
 // started, parents before children, in an array to free(), or NULL on failure
 Win32Process *win32_descendants(unsigned long pid, size_t *count);
+// The path of the executable, the current directory and the command line of
+// the process with this pid, as wide strings to free(), any of which can be
+// NULL when it is not wanted or cannot be read. The current directory has no
+// trailing separator, except at the root of a drive. Returns false with the
+// error in win32_last_error_message() when the process cannot be opened.
+bool win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t **cmdline);
+// Splits a command line as Windows programs do, into an array to free() with
+// its strings, or NULL on failure
+wchar_t **win32_split_command_line(const wchar_t *cmdline, int *argc);
 // Closes the ConPTY of a child, given its pipes, which stay open. ConPTY
 // writes the last output of the child and then the output ends. ConPTY keeps
 // running when the child exits, so this is how kitty learns of the end of

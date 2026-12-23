@@ -1054,6 +1054,9 @@ def win32_descendants(pid: int) -> list[tuple[int, str]]:
 def win32_unix_listen(path: str) -> int:
     pass
 
+def win32_process_info(pid: int) -> tuple[str | None, str | None, list[str] | None]:
+    pass
+
 def win32_unix_send(path: str, data: bytes) -> None:
     pass
 

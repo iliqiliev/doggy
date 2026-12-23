@@ -85,6 +85,37 @@ if is_macos:
                     total += _memory_of_process(p)
             return total
         return -1
+elif is_windows:
+    from kitty.fast_data_types import win32_descendants, win32_process_info
+
+    def cmdline_of_pid(pid: int) -> list[str]:
+        if ans := win32_process_info(pid)[2]:
+            return ans
+        raise OSError(f'Failed to read the command line of the process: {pid}')
+
+    def cwd_of_process(pid: int) -> str:
+        # PowerShell does not change its current directory, only its location,
+        # which its shell integration reports
+        if ans := win32_process_info(pid)[1]:
+            return os.path.realpath(ans, strict=True)
+        raise OSError(f'Failed to read the current directory of the process: {pid}')
+
+    def abspath_of_exe(pid: int) -> str:
+        if ans := win32_process_info(pid)[0]:
+            return os.path.realpath(ans, strict=True)
+        raise OSError(f'Failed to read the executable of the process: {pid}')
+
+    def _environ_of_process(pid: int) -> str:
+        raise OSError('Reading the environment of other processes is not supported on Windows')
+
+    def process_group_map() -> DefaultDict[int, list[int]]:
+        return defaultdict(list)  # there are no process groups
+
+    def children_of_process(pid: int) -> list[int]:
+        return [q for q, name in win32_descendants(pid)]
+
+    def memory_used_by_process_tree_rooted_at(pid: int, check_if_cgroup_root: bool = False) -> int:
+        return -1
 else:
 
     def cmdline_of_pid(pid: int) -> list[str]:

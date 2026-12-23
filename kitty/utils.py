@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
-import fcntl
 import os
 import re
 import string
@@ -28,6 +27,7 @@ from .constants import (
     config_dir_files_ignored,
     is_macos,
     is_wayland,
+    is_windows,
     kitten_exe,
     runtime_dir,
     shell_path,
@@ -1296,16 +1296,63 @@ def timed_debug_print(*a: Any, sep: str = ' ', end: str = '\n') -> None:
     _timed_debug_print(sep.join(map(str, a)) + end)
 
 
+if is_windows:
+    import msvcrt
+
+    # Locks on Windows are mandatory, so a byte far past the end of the file
+    # is locked, which does not stop reading or writing the file
+    _LOCK_OFFSET = 1 << 62
+
+    def _windows_lock(fd: int, lock: bool) -> None:
+        pos = os.lseek(fd, 0, os.SEEK_CUR)
+        try:
+            os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+            if lock:
+                while True:
+                    try:
+                        # retries for 10 seconds before failing
+                        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                        break
+                    except OSError as e:
+                        import errno
+
+                        if e.errno != errno.EDEADLOCK:
+                            raise
+            else:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        finally:
+            os.lseek(fd, pos, os.SEEK_SET)
+
+    def _lock_fd(fd: int) -> None:
+        _windows_lock(fd, True)
+
+    def _unlock_fd(fd: int) -> None:
+        _windows_lock(fd, False)
+
+    _flock_fd = _lock_fd
+else:
+    import fcntl
+
+    def _lock_fd(fd: int) -> None:
+        fcntl.lockf(fd, fcntl.LOCK_EX)
+
+    def _unlock_fd(fd: int) -> None:
+        fcntl.lockf(fd, fcntl.LOCK_UN)
+
+    def _flock_fd(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+
 def lock_file(f: IO[bytes] | IO[str]) -> None:
     if not f.writable():
         raise ValueError('Cannot lock files not opened in writable mode')
-    fcntl.lockf(f, fcntl.LOCK_EX)
+    _lock_fd(f.fileno())
 
 
 def unlock_file(f: IO[bytes] | IO[str]) -> None:
     if not f.writable():
         raise ValueError('Cannot unlock files not opened in writable mode')
-    fcntl.lockf(f, fcntl.LOCK_UN)
+    _unlock_fd(f.fileno())
 
 
 @contextmanager
@@ -1318,9 +1365,9 @@ def lock_with_file(path: str) -> Generator[None, None, None]:
     file descriptor is closed, including on abnormal process exit, so stale lock
     files are harmless.
     """
-    fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_CLOEXEC, 0o600)
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOINHERIT', 0), 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _flock_fd(fd)
         yield
     finally:
         os.close(fd)

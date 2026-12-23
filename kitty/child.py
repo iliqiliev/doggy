@@ -3,7 +3,6 @@
 
 import os
 import sys
-import termios
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager, suppress
@@ -13,9 +12,12 @@ from typing import TYPE_CHECKING, Any, DefaultDict, NamedTuple, Optional, TypedD
 
 import kitty.fast_data_types as fast_data_types
 
-from .constants import handled_signals, is_freebsd, is_macos, kitten_exe, kitty_base_dir, shell_path, terminfo_dir
+from .constants import handled_signals, is_freebsd, is_macos, is_windows, kitten_exe, kitty_base_dir, shell_path, terminfo_dir
 from .types import run_once
 from .utils import cmdline_for_hold, is_same_executable, log_error, resolved_shell, which
+
+if not is_windows:  # there are no ttys on Windows, children run in ConPTY
+    import termios
 
 if TYPE_CHECKING:
     from .launch_wrapper import LaunchRequest
@@ -888,9 +890,27 @@ class Child(BaseChild):
     resolved_root_pid: int | None = None
     terminal_ready_fd: int = -1
 
+    def fork_in_conpty(self) -> int:
+        # Windows has no fork() and no ttys: the child runs in ConPTY and
+        # child_fd is the id of the pipes to it, for the ChildMonitor
+        self.forked = True
+        if self.stdin is not None:
+            log_error('Sending data to the STDIN of a child is not supported on Windows yet')
+            self.stdin = None
+        cmd = self.prepare_command()
+        # The size is set when the window is laid out, before the child is
+        # told that the terminal is ready on other platforms
+        pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24)
+        self.pid = pid
+        self.child_fd = pty_fd
+        self.terminal_ready_fd = -1
+        return pid
+
     def fork(self) -> int | None:
         if self.forked:
             return None
+        if is_windows:
+            return self.fork_in_conpty()
         opts = fast_data_types.get_options()
         self.forked = True
         cmd = self.prepare_command()
@@ -979,7 +999,8 @@ class Child(BaseChild):
         monitor.resize_pty(window_id, *size)
 
     def mark_terminal_ready(self) -> None:
-        os.close(self.terminal_ready_fd)
+        if self.terminal_ready_fd > -1:  # there is none on Windows
+            os.close(self.terminal_ready_fd)
         self.terminal_ready_fd = -1
 
     def cmdline_of_pid(self, pid: int) -> list[str]:
@@ -1201,7 +1222,7 @@ class Child(BaseChild):
     def send_signal_for_key(self, key_num: bytes) -> bool:
         import signal
 
-        if self.child_fd is None:
+        if self.child_fd is None or is_windows:  # ConPTY handles these keys itself
             return False
         t = termios.tcgetattr(self.child_fd)
         if not t[3] & termios.ISIG:
@@ -1219,10 +1240,10 @@ class Child(BaseChild):
         os.killpg(pgrp, s)
         return True
 
-    def reset_termios_state(self, when: int = termios.TCSANOW) -> None:
+    def reset_termios_state(self, when: int | None = None) -> None:
         if self.initial_termios_state is not None and self.child_fd is not None:
             try:
-                termios.tcsetattr(self.child_fd, when, self.initial_termios_state)
+                termios.tcsetattr(self.child_fd, termios.TCSANOW if when is None else when, self.initial_termios_state)
             except OSError:
                 pass
 

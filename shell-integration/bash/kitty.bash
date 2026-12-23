@@ -80,7 +80,22 @@ if [[ -n "$KITTY_BASH_INJECT" ]]; then
                 done
             fi
         else
-            if [[ "$kitty_bash_inject" != *"no-rc"* ]]; then
+            if [[ "$kitty_bash_inject" == *"brush"* ]]; then
+                # The files brush reads, see load_config_files() in initscripts.rs in brush
+                if [[ "$kitty_bash_inject" == *"no-rc"* ]]; then
+                    :
+                elif [[ -n "$KITTY_BASH_RCFILE" ]]; then
+                    _ksi_sourceable "$KITTY_BASH_RCFILE" && builtin source "$KITTY_BASH_RCFILE"
+                else
+                    # brush has no system rc file on Windows
+                    if [[ "$OSTYPE" != "windows" ]]; then
+                        _ksi_sourceable "$KITTY_BASH_ETC_LOCATION/bash.bashrc" && builtin source "$KITTY_BASH_ETC_LOCATION/bash.bashrc"
+                    fi
+                    for _ksi_i in "$HOME/.bashrc" "$HOME/.brushrc"; do
+                        _ksi_sourceable "$_ksi_i" && builtin source "$_ksi_i"
+                    done
+                fi
+            elif [[ "$kitty_bash_inject" != *"no-rc"* ]]; then
                 if [[ -n "$KITTY_BASH_SYS_PROFILE" ]]; then
                     # kitty found the SYS_BASHRC path bash was compiled with by
                     # scanning the bash binary, it is empty if bash has no SYS_BASHRC
@@ -270,7 +285,10 @@ _ksi_main() {
             # command like cd /test && cat. PS0 is evaluated before cd is run.
             if [[ "${_ksi_prompt[last_reported_cwd]}" != "$PWD" ]]; then
                 _ksi_prompt[last_reported_cwd]="$PWD"
-                builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$PWD"
+                # Paths such as C:\path on Windows are sent as /C:\path
+                builtin local cwd="$PWD"
+                [[ "$cwd" == /* ]] || cwd="/$cwd"
+                builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$cwd"
             fi
         fi
     }
@@ -293,7 +311,12 @@ _ksi_main() {
                 builtin printf "\e]133;C;cmdline=%q\a" "$last_cmd"
             fi
         }
-        _ksi_prompt[ps0]+='$(_ksi_get_current_command > /dev/tty)';
+        if [[ -w /dev/tty ]]; then
+            _ksi_prompt[ps0]+='$(_ksi_get_current_command > /dev/tty)';
+        else
+            # Shells without /dev/tty, such as brush on Windows, print it with PS0
+            _ksi_prompt[ps0]+='$(_ksi_get_current_command)';
+        fi
     fi
 
     if [[ "${_ksi_prompt[title]}" == "y" ]]; then

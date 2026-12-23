@@ -226,6 +226,70 @@ def setup_bash_env(env: dict[str, str], argv: list[str]) -> None:
     argv.insert(1, '--posix')
 
 
+# The options of brush that take a value, see args.rs in brush
+BRUSH_OPTIONS_WITH_VALUE = frozenset(
+    ('--config', '--inherit-fd', '--xtrace-file', '--input-backend', '--load', '--debug', '--log-enable', '--disable-event', '--log-disable')
+)
+
+
+def setup_brush_env(env: dict[str, str], argv: list[str]) -> None:
+    # brush is compatible with bash and runs kitty.bash, but has no --posix
+    # mode that reads ENV, so kitty.bash is given as the rcfile. As in bash, the
+    # rcfile is read only by interactive shells that are not login shells, so
+    # the others are left alone. kitty.bash then reads the files brush would.
+    inject = {'1', 'brush'}
+    rcfile = ''
+    remove_args: set[int] = set()
+    interactive_opt = file_arg_set = False
+    if os.path.basename(argv[0]).startswith('-'):
+        return  # a login shell
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == '--':
+            file_arg_set = i + 1 < len(argv)
+            break
+        if arg in ('--rcfile', '--init-file'):
+            if i + 1 >= len(argv):
+                return
+            rcfile = argv[i + 1]
+            remove_args |= {i, i + 1}
+            i += 2
+            continue
+        if arg.startswith(('--rcfile=', '--init-file=')):
+            rcfile = arg.partition('=')[2]
+            remove_args.add(i)
+        elif arg == '--norc':
+            inject.add('no-rc')
+            remove_args.add(i)
+        elif arg in ('--login', '--sh'):
+            return  # no rcfile is read
+        elif arg in BRUSH_OPTIONS_WITH_VALUE:
+            i += 1
+        elif arg.startswith('--'):
+            pass
+        elif len(arg) > 1 and arg[0] in '-+':
+            flags = arg[1:]
+            if 'c' in flags or 'l' in flags:
+                return  # runs a command or is a login shell
+            if 'i' in flags:
+                interactive_opt = True
+            if flags[-1] in 'oO':
+                i += 1
+        else:
+            file_arg_set = True
+            break
+        i += 1
+    if file_arg_set and not interactive_opt:
+        return  # runs a script
+    env['KITTY_BASH_INJECT'] = ' '.join(sorted(inject))
+    if rcfile:
+        env['KITTY_BASH_RCFILE'] = rcfile
+    for i in sorted(remove_args, reverse=True):
+        del argv[i]
+    argv[1:1] = ['--rcfile', os.path.join(shell_integration_dir, 'bash', 'kitty.bash')]
+
+
 def setup_powershell_env(env: dict[str, str], argv: list[str]) -> None:
     # PowerShell runs no script named in its environment when it starts, so
     # its integration is loaded by a command, when it is not run with one
@@ -276,6 +340,7 @@ ENV_MODIFIERS = {
     'fish': setup_fish_env,
     'zsh': setup_zsh_env,
     'bash': setup_bash_env,
+    'brush': setup_brush_env,
     'powershell': setup_powershell_env,
     'pwsh': setup_powershell_env,
 }
@@ -283,6 +348,7 @@ ENV_MODIFIERS = {
 ENV_SERIALIZERS: dict[str, Callable[[dict[str, str]], str]] = {
     'zsh': posix_serialize_env,
     'bash': posix_serialize_env,
+    'brush': posix_serialize_env,
     'fish': fish_serialize_env,
     'powershell': powershell_serialize_env,
     'pwsh': powershell_serialize_env,

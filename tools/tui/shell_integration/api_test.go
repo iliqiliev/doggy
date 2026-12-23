@@ -8,6 +8,7 @@ import (
 	"github.com/kovidgoyal/kitty"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -67,5 +68,35 @@ func TestBashSysStartupFilesScan(t *testing.T) {
 		if actual != expected {
 			t.Fatalf("Scanning %#v gave %#v instead of %#v", data, actual, expected)
 		}
+	}
+}
+
+func TestBrushArgs(t *testing.T) {
+	rc := filepath.Join("ksi", "kitty.bash")
+	check := func(argv, expected []string, inject, rcfile string) {
+		t.Helper()
+		got, env, err := brush_setup_func("ksi", slices.Clone(argv), map[string]string{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if expected == nil {
+			if _, found := env["KITTY_BASH_INJECT"]; found || !slices.Equal(got, argv) {
+				t.Fatalf("brush must not be set up for: %v got: %v %v", argv, got, env)
+			}
+			return
+		}
+		if !slices.Equal(got, expected) || env["KITTY_BASH_INJECT"] != inject || env["KITTY_BASH_RCFILE"] != rcfile {
+			t.Fatalf("for: %v got: %v %v", argv, got, env)
+		}
+	}
+	check([]string{"brush"}, []string{"brush", "--rcfile", rc}, "1 brush", "")
+	check([]string{"brush.exe", "--rcfile", "x/rc", "-i"}, []string{"brush.exe", "--rcfile", rc, "-i"}, "1 brush", "x/rc")
+	check([]string{"brush", "--init-file=x/rc"}, []string{"brush", "--rcfile", rc}, "1 brush", "x/rc")
+	check([]string{"brush", "--norc", "-o", "vi"}, []string{"brush", "--rcfile", rc, "-o", "vi"}, "1 brush no-rc", "")
+	check([]string{"brush", "--config", "c.toml", "-x"}, []string{"brush", "--rcfile", rc, "--config", "c.toml", "-x"}, "1 brush", "")
+	check([]string{"brush", "-i", "script.sh"}, []string{"brush", "--rcfile", rc, "-i", "script.sh"}, "1 brush", "")
+	for _, argv := range [][]string{{"brush", "-c", "echo"}, {"brush", "-l"}, {"brush", "--login"}, {"-brush"}, {"brush", "--sh"},
+		{"brush", "script.sh"}, {"brush", "--", "script.sh"}, {"brush", "-o", "x", "script.sh"}, {"brush", "--rcfile"}} {
+		check(argv, nil, "", "")
 	}
 }

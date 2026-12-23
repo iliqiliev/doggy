@@ -183,6 +183,17 @@ integration. How it does so varies for different shells.
       by the integration script, after disabling POSIX mode. From the perspective
       of those scripts there should be no difference to running vanilla bash.
 
+   .. tab-item:: brush
+
+      `brush <https://github.com/reubeno/brush>`__ is compatible with bash and
+      runs the integration script of bash. kitty gives it as the rcfile of
+      brush, the script then loads the files brush would have loaded, or the
+      one given with ``--rcfile``. As with bash, login shells, which do
+      not load an rcfile, are not changed: source the script in them as
+      described in :ref:`manual_shell_integration`. brush expands
+      :envvar:`PS0` before it adds the command to its history, so the title
+      of the window, while a command runs, is the previous command.
+
 
 Then, when launching the shell, kitty sets the environment variable
 :envvar:`KITTY_SHELL_INTEGRATION` to the value of the :opt:`shell_integration`

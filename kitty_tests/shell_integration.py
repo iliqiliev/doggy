@@ -195,6 +195,41 @@ class ShellIntegration(BaseTest):
         # Lines that are not variable definitions must never be parsed as one
         self.ae(parse_bash_env('declare -x A="1"\nPATH=/evil\ndeclare -x B="2"\n', '5.2.21'), {'A': '1', 'B': '2'})
 
+    def test_brush_args(self):
+        from kitty.shell_integration import setup_brush_env
+
+        rc = os.path.join(shell_integration_dir, 'bash', 'kitty.bash')
+
+        def t(argv: list[str], expected_argv: list[str] | None, inject: str = '1 brush', rcfile: str = '') -> None:
+            env: dict[str, str] = {}
+            argv = list(argv)
+            setup_brush_env(env, argv)
+            if expected_argv is None:  # not injected
+                self.assertNotIn('KITTY_BASH_INJECT', env, argv)
+                return
+            self.ae(argv, expected_argv)
+            self.ae(env.get('KITTY_BASH_INJECT'), inject)
+            self.ae(env.get('KITTY_BASH_RCFILE', ''), rcfile)
+
+        t(['brush'], ['brush', '--rcfile', rc])
+        t(['brush.exe', '--rcfile', 'x/rc', '-i'], ['brush.exe', '--rcfile', rc, '-i'], rcfile='x/rc')
+        t(['brush', '--init-file=x/rc'], ['brush', '--rcfile', rc], rcfile='x/rc')
+        t(['brush', '--norc', '-o', 'vi'], ['brush', '--rcfile', rc, '-o', 'vi'], inject='1 brush no-rc')
+        t(['brush', '--config', 'c.toml', '-x'], ['brush', '--rcfile', rc, '--config', 'c.toml', '-x'])
+        t(['brush', '-i', 'script.sh'], ['brush', '--rcfile', rc, '-i', 'script.sh'])
+        for argv in (
+            ['brush', '-c', 'echo'],
+            ['brush', '-l'],
+            ['brush', '--login'],
+            ['-brush'],
+            ['brush', '--sh'],
+            ['brush', 'script.sh'],
+            ['brush', '--', 'script.sh'],
+            ['brush', '-o', 'x', 'script.sh'],
+            ['brush', '--rcfile'],
+        ):
+            t(argv, None)
+
     @unittest.skipUnless(shutil.which('bash'), 'bash not installed')
     def test_bash_sudo_parser(self):
         if self.with_kitten:

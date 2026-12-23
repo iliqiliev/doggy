@@ -437,6 +437,84 @@ func bash_setup_func(shell_integration_dir string, argv []string, env map[string
 	return argv, env, nil
 }
 
+// The options of brush that take a value, see args.rs in brush
+var brush_options_with_value = utils.NewSetWithItems(`--config`, `--inherit-fd`, `--xtrace-file`, `--input-backend`, `--load`, `--debug`, `--log-enable`, `--disable-event`, `--log-disable`)
+
+// brush is compatible with bash and runs kitty.bash, but has no --posix mode
+// that reads ENV, so kitty.bash is given as the rcfile. As in bash, the rcfile
+// is read only by interactive shells that are not login shells, so the others
+// are left alone. kitty.bash then reads the files brush would.
+func brush_setup_func(shell_integration_dir string, argv []string, env map[string]string) ([]string, map[string]string, error) {
+	inject := utils.NewSetWithItems(`1`, `brush`)
+	var rcfile string
+	remove_args := utils.NewSet[int](8)
+	var interactive_opt, file_arg_set bool
+	if strings.HasPrefix(filepath.Base(argv[0]), `-`) {
+		return argv, env, nil // a login shell
+	}
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		switch {
+		case arg == `--`:
+			file_arg_set = i+1 < len(argv)
+		case arg == `--rcfile` || arg == `--init-file`:
+			if i+1 >= len(argv) {
+				return argv, env, nil
+			}
+			rcfile = argv[i+1]
+			remove_args.AddItems(i, i+1)
+			i++
+			continue
+		case strings.HasPrefix(arg, `--rcfile=`) || strings.HasPrefix(arg, `--init-file=`):
+			_, rcfile, _ = strings.Cut(arg, `=`)
+			remove_args.Add(i)
+			continue
+		case arg == `--norc`:
+			inject.Add(`no-rc`)
+			remove_args.Add(i)
+			continue
+		case arg == `--login` || arg == `--sh`:
+			return argv, env, nil // no rcfile is read
+		case brush_options_with_value.Has(arg):
+			i++
+			continue
+		case strings.HasPrefix(arg, `--`):
+			continue
+		case len(arg) > 1 && (arg[0] == '-' || arg[0] == '+'):
+			flags := arg[1:]
+			if strings.ContainsAny(flags, `cl`) {
+				return argv, env, nil // runs a command or is a login shell
+			}
+			if strings.Contains(flags, `i`) {
+				interactive_opt = true
+			}
+			if strings.HasSuffix(flags, `o`) || strings.HasSuffix(flags, `O`) {
+				i++
+			}
+			continue
+		default:
+			file_arg_set = true
+		}
+		break
+	}
+	if file_arg_set && !interactive_opt {
+		return argv, env, nil // runs a script
+	}
+	ik := inject.AsSlice()
+	slices.Sort(ik)
+	env[`KITTY_BASH_INJECT`] = strings.Join(ik, " ")
+	if rcfile != "" {
+		env[`KITTY_BASH_RCFILE`] = rcfile
+	}
+	sorted := remove_args.AsSlice()
+	slices.Sort(sorted)
+	for _, i := range utils.Reverse(sorted) {
+		argv = slices.Delete(argv, i, i+1)
+	}
+	argv = slices.Insert(argv, 1, `--rcfile`, filepath.Join(shell_integration_dir, `kitty.bash`))
+	return argv, env, nil
+}
+
 func setup_func_for_shell(shell_name string) integration_setup_func {
 	switch shell_name {
 	case "zsh":
@@ -445,6 +523,8 @@ func setup_func_for_shell(shell_name string) integration_setup_func {
 		return fish_setup_func
 	case "bash":
 		return bash_setup_func
+	case "brush":
+		return brush_setup_func
 	}
 	return nil
 }
@@ -452,7 +532,11 @@ func setup_func_for_shell(shell_name string) integration_setup_func {
 func IsSupportedShell(shell_name string) bool { return setup_func_for_shell(shell_name) != nil }
 
 func Setup(shell_name string, ksi_var string, argv []string, env map[string]string) ([]string, map[string]string, error) {
-	ksi_dir, err := EnsureShellIntegrationFilesFor(shell_name)
+	files_for := shell_name
+	if shell_name == "brush" {
+		files_for = "bash" // brush runs the integration of bash
+	}
+	ksi_dir, err := EnsureShellIntegrationFilesFor(files_for)
 	if err != nil {
 		return nil, nil, err
 	}

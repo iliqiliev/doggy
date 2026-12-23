@@ -41,7 +41,8 @@ func write_to_tty(
 		return event == windows.WAIT_OBJECT_0
 	}
 
-	write_data := func(msg write_msg) bool {
+	write_all := func(data []byte) bool {
+		msg := write_msg{bytes: data}
 		for !msg.is_empty() {
 			if should_quit() {
 				return false
@@ -54,9 +55,22 @@ func write_to_tty(
 		return true
 	}
 
+	// The console may write escape codes of its own between two writes, so
+	// an unfinished escape code is kept until the write that finishes it.
+	// The write it is in is done for the program, which may wait for that
+	// to write the rest.
+	splitter := escape_splitter{}
 	for {
 		data, more := <-job_channel
-		if !more || !write_data(data) {
+		if !more {
+			write_all(splitter.remaining())
+			break
+		}
+		b := data.bytes
+		if b == nil {
+			b = []byte(data.str)
+		}
+		if !write_all(splitter.feed(b)) {
 			break
 		}
 		write_done_channel <- data.id

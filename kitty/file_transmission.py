@@ -27,6 +27,7 @@ from kitty.fast_data_types import ESC_OSC, FILE_TRANSFER_CODE, AES256GCMDecrypt,
 from kitty.types import run_once
 from kitty.typing_compat import ReadableBuffer, WriteableBuffer
 
+from .constants import is_windows
 from .utils import log_error
 
 EXPIRE_TIME = 10  # minutes
@@ -122,7 +123,7 @@ def iter_file_metadata(file_specs: Iterable[tuple[str, str]]) -> Iterator[Union[
                 path = abspath(path, use_home=True)
         try:
             sr = os.stat(path, follow_symlinks=False)
-            read_ok = os.access(path, os.R_OK, follow_symlinks=False)
+            read_ok = is_readable_nofollow(path)
         except OSError as err:
             errname = errno.errorcode.get(err.errno, 'EFAIL') if err.errno is not None else 'EFAIL'
             yield TransmissionError(file_id=spec_id, code=errname, msg='Failed to read spec')
@@ -378,6 +379,33 @@ class ZlibDecompressor:
         return ans
 
 
+def open_nofollow(path: str, flags: int, mode: int = 0o777) -> int:
+    """os.open() that refuses to open the file a symlink at path points to,
+    with O_NOFOLLOW, or on Windows, which has no O_NOFOLLOW, by checking that
+    the file opened is the one at path itself and only then truncating it
+    for O_TRUNC"""
+    if not is_windows:
+        return os.open(path, flags | getattr(os, 'O_NOFOLLOW', 0), mode)
+    fd = os.open(path, flags & ~os.O_TRUNC, mode)
+    try:
+        st, lst = os.fstat(fd), os.lstat(path)
+        if stat.S_ISLNK(lst.st_mode) or (st.st_dev, st.st_ino) != (lst.st_dev, lst.st_ino):
+            raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), path)
+        if flags & os.O_TRUNC:
+            os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def is_readable_nofollow(path: str) -> bool:
+    if os.access in os.supports_follow_symlinks:
+        return os.access(path, os.R_OK, follow_symlinks=False)
+    # Windows, where symlinks themselves are always readable
+    return os.path.islink(path) or os.access(path, os.R_OK)
+
+
 class PatchFile:
     def __init__(self, path: str, expected_size: int):
         from kittens.transfer.rsync import Patcher
@@ -409,6 +437,8 @@ class PatchFile:
             self._dest_file.close()
             p.finish_delta_data()
             if self.src_file is not None:
+                # Windows cannot replace files that are open
+                self.src_file.close()
                 os.replace(self.dest_file.name, self.path)
         if self.src_file is not None and not self.src_file.closed:
             self.src_file.close()
@@ -436,8 +466,8 @@ class PatchFile:
         if self.src_file is None:
             # O_NOFOLLOW so that a symlink planted at the destination cannot be
             # used to read some other file and leak its signature to the sender
-            flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
-            self.src_file = open(os.open(self.path, flags), mode='rb', closefd=True)
+            flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_BINARY', 0)
+            self.src_file = open(open_nofollow(self.path, flags), mode='rb', closefd=True)
             return self.patcher.signature_header(buf)
         n = self.src_file.readinto(self.block_buffer)
         if n > 0:
@@ -607,8 +637,8 @@ class DestFile:
             if self.actual_file is None:
                 self.make_parent_dirs()
                 self.unlink_existing_if_needed()
-                flags = os.O_RDWR | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0)
-                self.actual_file = open(os.open(self.name, flags, self.permissions), mode='r+b', closefd=True)
+                flags = os.O_RDWR | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_BINARY', 0)
+                self.actual_file = open(open_nofollow(self.name, flags, self.permissions), mode='r+b', closefd=True)
             af = self.actual_file
             if decompressed or is_last:
                 af.write(decompressed)

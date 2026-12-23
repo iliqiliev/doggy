@@ -66,7 +66,10 @@ class ImageRenderCache:
                 os.remove(e.path)
 
     def touch(self, path: str) -> None:
-        os.utime(path, follow_symlinks=False)
+        if os.utime in os.supports_follow_symlinks:
+            os.utime(path, follow_symlinks=False)
+        elif not os.path.islink(path):  # Windows
+            os.utime(path)
 
     def render_image(self, src_path: str, output_path: str) -> None:
         import stat
@@ -79,7 +82,8 @@ class ImageRenderCache:
         try:
             if not stat.S_ISREG(os.fstat(src_fd).st_mode):
                 raise ValueError(f'Cannot convert {src_path} to RGBA data as it is not a regular file')
-            os.set_blocking(src_fd, True)
+            if hasattr(os, 'O_NONBLOCK'):  # not on Windows, where only pipes can be non-blocking
+                os.set_blocking(src_fd, True)
         except Exception:
             os.close(src_fd)
             raise

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,8 +57,9 @@ func find_exe(name string) string {
 
 func NewIconRenderer(cache_dir string) *IconRenderer {
 	ans := &IconRenderer{cache_dir: cache_dir, rsvg_convert: find_exe("rsvg-convert")}
-	if ans.magick = find_exe("magick"); ans.magick == "" {
-		// ImageMagick 6
+	// ImageMagick 6, but on Windows convert.exe is the tool that converts
+	// FAT volumes to NTFS
+	if ans.magick = find_exe("magick"); ans.magick == "" && runtime.GOOS != "windows" {
 		ans.magick = find_exe("convert")
 	}
 	return ans

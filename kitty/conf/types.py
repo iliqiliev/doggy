@@ -16,7 +16,8 @@ from kitty.constants import website_url
 from kitty.types import run_once
 
 if typing.TYPE_CHECKING:
-    Only = typing.Literal['macos', 'linux', '']
+    # linux is every platform except macOS
+    Only = typing.Literal['macos', 'linux', 'windows', '']
 else:
     Only = str
 
@@ -418,6 +419,8 @@ class Mapping:
                     suffix = ' 🍎'
                 elif sc.only == 'linux':
                     suffix = ' 🐧'
+                elif sc.only == 'windows':
+                    suffix = ' 🪟'
                 a(f'    {sc.setting_name} {sc.parseable_text.replace("kitty_mod", kitty_mod)}{suffix}')
         a('')
         if self.long_text:

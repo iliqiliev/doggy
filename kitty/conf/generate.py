@@ -84,7 +84,7 @@ def generate_class(defn: Definition, loc: str) -> tuple[str, str]:
         option_names.add(option.name)
         parser_function_declaration(option.name)
         if isinstance(option, MultiOption):
-            mval: dict[str, dict[str, Any]] = {'macos': {}, 'linux': {}, '': {}}
+            mval: dict[str, dict[str, Any]] = {'macos': {}, 'linux': {}, 'windows': {}, '': {}}
             func, typ = option_type_data(option)
             assert isinstance(func, types.FunctionType)
             for val in option:
@@ -309,6 +309,10 @@ def generate_class(defn: Definition, loc: str) -> tuple[str, str]:
             imports.add(('kitty.constants', 'is_macos'))
             a('if not is_macos:')
             a(f'    defaults.{option_name}.update({mval["linux"]!r}')
+        if mval['windows']:
+            imports.add(('kitty.constants', 'is_windows'))
+            a('if is_windows:')
+            a(f'    defaults.{option_name}.update({mval["windows"]!r}')
 
     a('')
     for aname, func in action_parsers.items():
@@ -329,7 +333,9 @@ def generate_class(defn: Definition, loc: str) -> tuple[str, str]:
         if only:
             imports.add(('kitty.constants', 'is_macos'))
             for cond, items in only.items():
-                cond = 'is_macos' if cond == 'macos' else 'not is_macos'
+                if cond == 'windows':
+                    imports.add(('kitty.constants', 'is_windows'))
+                cond = {'macos': 'is_macos', 'windows': 'is_windows'}.get(cond, 'not is_macos')
                 a(f'if {cond}:')
                 for text, parser_func in items:
                     for val in parser_func(text):

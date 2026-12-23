@@ -4,7 +4,7 @@
 import typing
 import collections.abc  # noqa: F401, RUF100
 from array import array
-from kitty.constants import is_macos
+from kitty.constants import is_macos, is_windows
 import kitty.constants
 from kitty.fast_data_types import Color, SingleKey
 import kitty.fast_data_types
@@ -1114,6 +1114,10 @@ if is_macos:
     defaults.map.append(KeyDefinition(trigger=SingleKey(mods=10, key=104), definition='hide_macos_other_apps'))
     defaults.map.append(KeyDefinition(trigger=SingleKey(mods=8, key=109), definition='minimize_macos_window'))
     defaults.map.append(KeyDefinition(trigger=SingleKey(mods=8, key=113), definition='quit'))
+
+if is_windows:
+    defaults.map.append(KeyDefinition(trigger=SingleKey(mods=4, key=99), options=KeyMapOptions(when_focus_on='', new_mode='', mode='', on_unknown='beep', on_action='keep', timeout=None, allow_fallback=(KeyFallbackType.shifted, KeyFallbackType.alternate)), definition='copy_or_interrupt'))
+    defaults.map.append(KeyDefinition(trigger=SingleKey(mods=4, key=118), options=KeyMapOptions(when_focus_on='', new_mode='', mode='', on_unknown='beep', on_action='keep', timeout=None, allow_fallback=(KeyFallbackType.shifted, KeyFallbackType.alternate)), definition='paste_from_clipboard'))
 
 defaults.mouse_map = [
     # click_url_or_select

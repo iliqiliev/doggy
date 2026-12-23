@@ -332,8 +332,18 @@ _glfwPlatformReadAvailableDropData(GLFWwindow *w, GLFWDropEvent *ev, char *buffe
     return n;
 }
 
+// Whether the drop was ended, and how, while Drop() ran the callback
+static struct {
+    bool in_drop, ended;
+    GLFWDragOperationType operation;
+} drop_end;
+
 void
-_glfwPlatformEndDrop(GLFWwindow *w UNUSED, GLFWDragOperationType op UNUSED) {
+_glfwPlatformEndDrop(GLFWwindow *w UNUSED, GLFWDragOperationType op) {
+    if (drop_end.in_drop) {
+        drop_end.ended = true;
+        drop_end.operation = op;
+    }
     free_drop_data();
 }
 
@@ -422,9 +432,28 @@ dt_drop(IDropTarget *self, IDataObject *data, DWORD key_state UNUSED, POINTL pt,
     if (drop.has_files) read_files(data);
     if (drop.has_text) read_text(data);
     const DWORD allowed = *effect;
+    const bool has_files = drop.has_files;
     window->drop_operation.source_actions = source_actions(allowed);
+    memset(&drop_end, 0, sizeof(drop_end));
+    drop_end.in_drop = true;
     const size_t n = input_drop_event(window, GLFW_DROP_DROP, pt);
-    *effect = drop_effect(window, n, allowed);
+    drop_end.in_drop = false;
+    if (drop_end.ended) {
+        // Drops of kitty's own tabs and windows, and refused drops, end at once
+        switch (drop_end.operation) {
+            case GLFW_DRAG_OPERATION_NONE: *effect = DROPEFFECT_NONE; break;
+            case GLFW_DRAG_OPERATION_MOVE: *effect = allowed & DROPEFFECT_MOVE ? DROPEFFECT_MOVE : allowed & DROPEFFECT_COPY; break;
+            default: *effect = allowed & DROPEFFECT_COPY ? DROPEFFECT_COPY : allowed & DROPEFFECT_MOVE; break;
+        }
+    } else {
+        // kitty reads the data now, or a program in it requests it later. Both
+        // were accepted. The data was read above, so a source can delete it
+        // after a move, except for files: their contents are read later, and
+        // programs move them themselves, so the source is told they were
+        // copied.
+        *effect = drop_effect(window, n || drop.mimes_count ? 1 : 0, allowed);
+        if (has_files && *effect == DROPEFFECT_MOVE) *effect = allowed & DROPEFFECT_COPY ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+    }
     // The callback can end the drop, freeing the mimes, see input_drop_event()
     for (size_t i = 0; i < n && drop.copy_mimes; i++) _glfwPlatformRequestDropData(window, drop.copy_mimes[i]);
     return S_OK;

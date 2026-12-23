@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/kovidgoyal/go-parallel"
@@ -108,6 +107,7 @@ type remote_dir_entry struct {
 	base_dir              *dir_handle
 	name                  string
 	item_type             int
+	symlink_target_type   int // 1 for a file, 2 for a directory, 0 if unknown
 	children              []*remote_dir_entry
 	num_children_finished int
 
@@ -158,7 +158,7 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 	disallow_hardlinks := action == copy_on_drop && copy_mode == "independent"
 	// Never copy the staging directory into itself, even if it is reachable
 	// from a source by a route the up-front check cannot see, such as a bind mount.
-	staging_info, err := dest_dir.Stat()
+	staging_info, err := utils.Fstat(dest_dir)
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,7 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 		}
 		if st.IsDir() {
 			// Never follow a symlink that has replaced the source since it was examined
-			if src_file, err = os.OpenFile(path, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0); err != nil {
+			if src_file, err = open_dir_nofollow(path); err != nil {
 				return err
 			}
 			d, err := utils.CreateExclusiveDirAt(dest_dir, name, st.Mode().Perm())
@@ -244,7 +244,7 @@ func do_local_copy(ctx context.Context, dest_dir *os.File, uri_list []string, ac
 					continue
 				}
 			}
-			if src_file, err = os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW, 0); err != nil {
+			if src_file, err = open_nofollow(path); err != nil {
 				return err
 			}
 			d, err := utils.CreateExclusiveAt(dest_dir, name, st.Mode().Perm())
@@ -595,7 +595,7 @@ func (d *remote_dir_entry) add_remote_data(data []byte, output_buf []byte, has_m
 		}()
 		if dest, ok := d.dest.(*bufferWriteCloser); ok {
 			if d.item_type == 1 {
-				if derr := utils.SymlinkAt(d.base_dir.handle, d.name, dest.String()); derr != nil {
+				if derr := utils.SymlinkOfTypeAt(d.base_dir.handle, d.name, dest.String(), d.symlink_target_type); derr != nil {
 					return derr
 				}
 			} else { // directory
@@ -690,7 +690,7 @@ func parse_uri_list(src string) (ans []parsed_uri, err error) {
 			if err != nil {
 				return nil, err
 			}
-			ans = append(ans, parsed_uri{kind: parsed_uri_file, path: filepath.Clean(p.Path)})
+			ans = append(ans, parsed_uri{kind: parsed_uri_file, path: path_from_file_url(p)})
 		} else if strings.HasPrefix(line, "data:") {
 			m, d, derr := parse_data_uri(line)
 			if derr != nil {
@@ -917,11 +917,8 @@ func (dnd *dnd) new_tdir() (dir_file *os.File, err error) {
 // Identify a file by device and inode. Unlike os.SameFile this also works
 // with the os.FileInfo objects returned by utils.StatAt.
 func file_identity(info os.FileInfo) (dev, ino uint64, err error) {
-	switch s := info.Sys().(type) {
-	case *syscall.Stat_t:
-		return uint64(s.Dev), uint64(s.Ino), nil
-	case *unix.Stat_t:
-		return uint64(s.Dev), uint64(s.Ino), nil
+	if dev, ino, ok := utils.FileIdentity(info); ok {
+		return dev, ino, nil
 	}
 	return 0, 0, fmt.Errorf("unknown stat result type for %s: %T", info.Name(), info.Sys())
 }
@@ -949,7 +946,7 @@ func matches_any(info os.FileInfo, candidates []os.FileInfo) (bool, error) {
 
 // Return whether dir is one of candidates
 func is_any_of(dir *os.File, candidates []os.FileInfo) (bool, error) {
-	info, err := dir.Stat()
+	info, err := utils.Fstat(dir)
 	if err != nil {
 		return false, err
 	}
@@ -962,7 +959,7 @@ func is_any_of(dir *os.File, candidates []os.FileInfo) (bool, error) {
 // its path contains symlinks. Comparing identities handles case aliases and
 // stat only requires search permission on the ancestors.
 func destination_is_within_source(dest_dir *os.File, sources []os.FileInfo) (bool, error) {
-	info, err := dest_dir.Stat()
+	info, err := utils.Fstat(dest_dir)
 	if err != nil {
 		return false, err
 	}
@@ -1006,33 +1003,18 @@ type move_source struct {
 }
 
 func new_move_source(info os.FileInfo, birth time.Time) (ans move_source, err error) {
-	st, ok := info.Sys().(*unix.Stat_t)
+	st, ok := stat_fields(info)
 	if !ok {
 		return ans, fmt.Errorf("unknown stat result type for %s: %T", info.Name(), info.Sys())
 	}
 	ans = move_source{
-		name: info.Name(), id: file_id{uint64(st.Dev), uint64(st.Ino)}, nlink: uint64(st.Nlink),
-		mode: info.Mode(), size: st.Size, mtime: st.Mtim.Nano(), ctime: st.Ctim.Nano(),
+		name: info.Name(), id: file_id{st.dev, st.ino}, nlink: st.nlink,
+		mode: info.Mode(), size: st.size, mtime: st.mtime, ctime: st.ctime,
 	}
 	if !birth.IsZero() {
 		ans.birth = birth.UnixNano()
 	}
 	return
-}
-
-// Like os.Lstat but the result can be used with new_move_source
-func lstat(path string) (os.FileInfo, error) {
-	var st unix.Stat_t
-	var err error
-	for {
-		if err = unix.Lstat(path, &st); err != unix.EINTR {
-			break
-		}
-	}
-	if err != nil {
-		return nil, &fs.PathError{Op: "lstat", Path: path, Err: err}
-	}
-	return utils.NewUnixFileInfo(filepath.Base(path), &st), nil
 }
 
 // Return the current file info of the move source at path, or nil if path
@@ -1108,7 +1090,7 @@ func new_staged_moves(started time.Time) *staged_moves {
 // Record child of parent, as it was before being staged
 func (s *staged_moves) record(parent *os.File, child os.FileInfo, hardlinked bool) error {
 	if parent != s.last_parent {
-		info, err := parent.Stat()
+		info, err := utils.Fstat(parent)
 		if err != nil {
 			return err
 		}
@@ -1166,7 +1148,7 @@ func (r *move_remover) remove_source(s move_source, path string) {
 		return // nothing was staged
 	}
 	s.linked = r.staged.linked[path]
-	parent, err := os.OpenFile(filepath.Dir(path), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	parent, err := utils.OpenDirPath(filepath.Dir(path))
 	if err != nil {
 		r.keep(path, err)
 		return
@@ -1211,7 +1193,7 @@ func (r *move_remover) remove_dir(s move_source, parent *os.File, name, path str
 		}
 		return
 	}
-	opened, err := d.Stat()
+	opened, err := utils.Fstat(d)
 	if err != nil {
 		d.Close()
 		r.keep(path, err)
@@ -1243,7 +1225,7 @@ func (r *move_remover) remove_dir(s move_source, parent *os.File, name, path str
 		return
 	}
 	if err = utils.RemoveDirAt(parent, name); err != nil && !errors.Is(err, fs.ErrNotExist) &&
-		!errors.Is(err, unix.ENOTEMPTY) && !errors.Is(err, unix.EEXIST) {
+		!errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
 		// Not being empty means it holds entries that were kept or added
 		// during the drop, which is expected.
 		r.keep(path, err)
@@ -1260,7 +1242,7 @@ func (dnd *dnd) all_mime_data_dropped() (err error) {
 	// Before any move source is examined, see move_source.reason_to_keep()
 	staging_started := time.Now()
 	if !drop_status.is_remote_client {
-		dest_info, err := dnd.drop_output_dir.Stat()
+		dest_info, err := utils.Fstat(dnd.drop_output_dir)
 		if err != nil {
 			return err
 		}
@@ -1284,11 +1266,13 @@ func (dnd *dnd) all_mime_data_dropped() (err error) {
 			if drop_status.action != move_on_drop || !local_copy_supports(source_info.Mode()) {
 				continue
 			}
-			parent_info, err := os.Stat(filepath.Dir(u.path))
+			parent_info, err := utils.Stat(filepath.Dir(u.path))
 			if err != nil {
 				return err
 			}
-			if os.SameFile(parent_info, dest_info) {
+			if same, err := same_file(parent_info, dest_info); err != nil {
+				return err
+			} else if same {
 				// Moving into the source directory is a no-op. Exclude it
 				// from both staging and end_drop's source cleanup.
 				drop_status.uri_list[i].path = ""
@@ -1484,6 +1468,9 @@ func (dnd *dnd) on_remote_drop_data(cmd DC) (err error) {
 		drop_status.current_remote_entry = drop_status.open_remote_dir.children[num]
 	}
 	e := drop_status.current_remote_entry
+	if cmd.SymlinkTargetType != 0 {
+		e.symlink_target_type = cmd.SymlinkTargetType
+	}
 	if e.dest == nil {
 		e.item_type = cmd.Xp
 		switch cmd.Xp {

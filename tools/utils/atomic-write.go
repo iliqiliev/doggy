@@ -66,7 +66,11 @@ func AtomicCreateSymlink(oldname, newname string) (err error) {
 		return nil
 	}
 	if !errors.Is(err, fs.ErrExist) {
-		return err
+		// Windows denies access, rather than failing with ERROR_ALREADY_EXISTS,
+		// when there is a directory at newname
+		if _, serr := os.Lstat(newname); runtime.GOOS != "windows" || serr != nil {
+			return err
+		}
 	}
 	if et, err := os.Readlink(newname); err == nil && et == oldname {
 		return nil

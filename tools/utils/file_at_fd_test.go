@@ -1,7 +1,5 @@
 // License: GPLv3 Copyright: 2025, Kovid Goyal, <kovid at kovidgoyal.net>
 
-//go:build !windows
-
 package utils
 
 import (
@@ -11,9 +9,27 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"syscall"
 	"testing"
 )
+
+// inodeOf returns the inode number of the file at path, following symlinks
+func inodeOf(t *testing.T, path string) uint64 {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	defer f.Close()
+	st, err := Fstat(f)
+	if err != nil {
+		t.Fatalf("fstat %s: %v", path, err)
+	}
+	_, ino, ok := FileIdentity(st)
+	if !ok {
+		t.Fatalf("no file identity for %s", path)
+	}
+	return ino
+}
 
 // openTestDir opens the directory at path for the test, closing it on cleanup.
 func openTestDir(t *testing.T, path string) *os.File {
@@ -300,11 +316,7 @@ func TestLinkAt(t *testing.T) {
 	if err := LinkAt(d, "original.txt", d, "hardlink.txt", false); err != nil {
 		t.Fatalf("LinkAt: %v", err)
 	}
-	info1, _ := os.Stat(filepath.Join(tmp, "original.txt"))
-	info2, _ := os.Stat(filepath.Join(tmp, "hardlink.txt"))
-	s1 := info1.Sys().(*syscall.Stat_t)
-	s2 := info2.Sys().(*syscall.Stat_t)
-	if s1.Ino != s2.Ino {
+	if inodeOf(t, filepath.Join(tmp, "original.txt")) != inodeOf(t, filepath.Join(tmp, "hardlink.txt")) {
 		t.Error("hard link should share the same inode")
 	}
 }
@@ -587,15 +599,15 @@ func TestCopyFolderContents_NoHardlinks_NoFollowSymlinks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("readlink %s: %v", s.path, err)
 		}
+		// Windows only follows relative targets with its own separator
+		got = filepath.ToSlash(got)
 		if got != s.want {
 			t.Errorf("symlink %s: got target %q, want %q", s.path, got, s.want)
 		}
 	}
 
 	// With Disallow_hardlinks, files must have different inodes from source.
-	srcInfo, _ := os.Stat(filepath.Join(src, "file1.txt"))
-	dstInfo, _ := os.Stat(filepath.Join(dst, "file1.txt"))
-	if srcInfo.Sys().(*syscall.Stat_t).Ino == dstInfo.Sys().(*syscall.Stat_t).Ino {
+	if inodeOf(t, filepath.Join(src, "file1.txt")) == inodeOf(t, filepath.Join(dst, "file1.txt")) {
 		t.Error("files should not share inodes when Disallow_hardlinks=true")
 	}
 }
@@ -623,10 +635,8 @@ func TestCopyFolderContents_WithHardlinks(t *testing.T) {
 
 	// Regular files must share inodes (hardlinked).
 	for _, name := range []string{"file.txt", "sub/file2.txt"} {
-		sInfo, _ := os.Stat(filepath.Join(src, name))
-		dInfo, _ := os.Stat(filepath.Join(dst, name))
-		sIno := sInfo.Sys().(*syscall.Stat_t).Ino
-		dIno := dInfo.Sys().(*syscall.Stat_t).Ino
+		sIno := inodeOf(t, filepath.Join(src, name))
+		dIno := inodeOf(t, filepath.Join(dst, name))
 		if sIno != dIno {
 			t.Errorf("%s: expected same inode (hardlink), got src=%d dst=%d", name, sIno, dIno)
 		}

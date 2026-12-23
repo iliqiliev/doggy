@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -867,6 +868,9 @@ func TestLocalDropOutsideSourceDirectory(t *testing.T) {
 }
 
 func TestLocalDropIntoMovedDestination(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow renaming a directory while it is open")
+	}
 	for _, action := range []int{copy_on_drop, move_on_drop} {
 		for _, location := range []string{"outside", "inside"} {
 			t.Run(action_names[action]+"/"+location, func(t *testing.T) {
@@ -1101,6 +1105,7 @@ func TestFindOverwrites_NoOverlap(t *testing.T) {
 	dstDir := openDir(t, dst)
 
 	got, err := find_overwrites(srcDir, dstDir, nil)
+	got = to_slash(got)
 	if err != nil {
 		t.Fatalf("find_overwrites: %v", err)
 	}
@@ -1124,6 +1129,7 @@ func TestFindOverwrites_FileOverlap(t *testing.T) {
 	dstDir := openDir(t, dst)
 
 	got, err := find_overwrites(srcDir, dstDir, nil)
+	got = to_slash(got)
 	if err != nil {
 		t.Fatalf("find_overwrites: %v", err)
 	}
@@ -1192,6 +1198,7 @@ func TestFindOverwrites_DirsNotReported(t *testing.T) {
 	dstDir := openDir(t, dst)
 
 	got, err := find_overwrites(srcDir, dstDir, nil)
+	got = to_slash(got)
 	if err != nil {
 		t.Fatalf("find_overwrites: %v", err)
 	}
@@ -1246,6 +1253,7 @@ func TestFindOverwrites_NestedTree(t *testing.T) {
 	dstDir := openDir(t, dst)
 
 	got, err := find_overwrites(srcDir, dstDir, nil)
+	got = to_slash(got)
 	if err != nil {
 		t.Fatalf("find_overwrites: %v", err)
 	}
@@ -1273,6 +1281,7 @@ func TestFindOverwrites_SymlinksTransferredAsIs(t *testing.T) {
 	dstDir := openDir(t, dst)
 
 	got, err := find_overwrites(srcDir, dstDir, nil)
+	got = to_slash(got)
 	if err != nil {
 		t.Fatalf("find_overwrites: %v", err)
 	}
@@ -1297,6 +1306,7 @@ func TestFindOverwrites_DirVsFile(t *testing.T) {
 	dstDir := openDir(t, dst)
 
 	got, err := find_overwrites(srcDir, dstDir, nil)
+	got = to_slash(got)
 	if err != nil {
 		t.Fatalf("find_overwrites: %v", err)
 	}
@@ -1678,6 +1688,7 @@ func TestRenameContents_SymlinksInSubdirMovedAsIs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readlink dst/sub/abslink: %v", err)
 	}
+	target = filepath.ToSlash(target)
 	if target != "/absolute/path" {
 		t.Errorf("symlink target: got %q, want %q", target, "/absolute/path")
 	}
@@ -1784,4 +1795,12 @@ func TestSetupBaseDirInUnwritableDir(t *testing.T) {
 	if err := d.remove_tdir(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The paths with / as the separator, on all platforms
+func to_slash(paths []string) []string {
+	for i, x := range paths {
+		paths[i] = filepath.ToSlash(x)
+	}
+	return paths
 }

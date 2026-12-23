@@ -15,7 +15,7 @@ from base64 import standard_b64encode
 from functools import partial
 from urllib.parse import unquote, urlparse
 
-from kitty.constants import kitten_exe
+from kitty.constants import is_windows, kitten_exe
 from kitty.fast_data_types import (
     DND_CODE,
     GLFW_DRAG_OPERATION_COPY,
@@ -36,6 +36,38 @@ from kitty.utils import as_file_url
 
 from .base import PTY, BaseTest
 from .dnd import WriteCapture
+
+
+def path_from_url(purl) -> str:
+    if is_windows:
+        from urllib.request import url2pathname
+
+        return url2pathname(purl.path)
+    return unquote(purl.path)
+
+
+def readlink(path: str) -> str:
+    ans = os.readlink(path)
+    # Links are made with the separator of Windows
+    return ans.replace('/', os.sep) if is_windows else ans
+
+
+def clear_dir(path: str) -> None:
+    # Windows cannot remove a directory that is the working directory of a
+    # process, such as that of the kitten, or one that is open, such as the
+    # base directory of drops of the kitten, which it removes when set up
+    if not is_windows:
+        shutil.rmtree(path)
+        os.mkdir(path)
+        return
+    for x in os.listdir(path):
+        if fnmatch.fnmatch(x, '.dnd-kitten-drop-*'):
+            continue
+        q = os.path.join(path, x)
+        if os.path.isdir(q) and not os.path.islink(q):
+            shutil.rmtree(q)
+        else:
+            os.remove(q)
 
 
 class Capture(WriteCapture):
@@ -81,7 +113,7 @@ class TestDnDKitten(BaseTest):
             if stat.S_ISDIR(sta.st_mode):
                 self.assert_trees_equal(ca, cb)
             elif stat.S_ISLNK(sta.st_mode):
-                self.assertEqual(os.readlink(ca), os.readlink(cb))
+                self.assertEqual(readlink(ca), readlink(cb))
             elif stat.S_ISREG(sta.st_mode):
                 self.assert_files_have_same_content(ca, cb)
 
@@ -140,10 +172,8 @@ class TestDnDKitten(BaseTest):
         if clear_tdir:
             self.send_dnd_command_to_kitten('PING')
             self.wait_for_responses('PONG')
-            shutil.rmtree(self.kitten_wd)
-            os.mkdir(self.kitten_wd)
-            shutil.rmtree(self.src_data_dir)
-            os.mkdir(self.src_data_dir)
+            clear_dir(self.kitten_wd)
+            clear_dir(self.src_data_dir)
         self.send_dnd_command_to_kitten('SETUP_REMOTE' if remote_client else 'SETUP_LOCAL')
         self.wait_for_responses('SETUP_DONE')
 
@@ -307,7 +337,7 @@ class TestDnDKitten(BaseTest):
             if x.startswith('#'):
                 continue
             if x.startswith('file://'):
-                path_list.append(unquote(urlparse(x).path))
+                path_list.append(path_from_url(urlparse(x)))
             else:
                 path_list.append('')
         dnd_test_fake_drop_data(self.capture.window_id, 'text/uri-list', '\r\n'.join(uri_list).encode())
@@ -585,7 +615,7 @@ class TestDnDKitten(BaseTest):
             if line and not line.startswith('#'):
                 purl = urlparse(line)
                 if purl.scheme == 'file':
-                    fpath = purl.path.rstrip('/') or '/'
+                    fpath = path_from_url(purl).rstrip(os.sep) or os.sep
                     paths.add(fpath)
                     if remote_client:
                         self.assertNotEqual(self.src_data_dir, os.path.dirname(fpath))
@@ -599,7 +629,7 @@ class TestDnDKitten(BaseTest):
                 if os.path.isdir(actual):
                     self.assert_trees_equal(expected, actual)
                 elif os.path.islink(actual):
-                    self.assertEqual(os.readlink(expected), os.readlink(actual))
+                    self.assertEqual(readlink(expected), readlink(actual))
                 else:
                     self.assert_files_have_same_content(expected, actual)
         src_items_before = set(os.listdir(self.src_data_dir))

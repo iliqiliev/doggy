@@ -83,9 +83,11 @@ func TestSymlinkTargetType(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Relative targets resolve against the directory containing the link
-	for name, target := range map[string]string{"to_dir": "d", "to_file": "f", "dangling": "missing", "chain": "to_dir"} {
-		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+	// Relative targets resolve against the directory containing the link.
+	// Links are made after their targets, as Windows makes links to
+	// directories different from links to files.
+	for _, x := range [][2]string{{"to_dir", "d"}, {"to_file", "f"}, {"dangling", "missing"}, {"chain", "to_dir"}} {
+		if err := os.Symlink(x[1], filepath.Join(dir, x[0])); err != nil {
 			t.Fatal(err)
 		}
 	}

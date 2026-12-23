@@ -37,6 +37,7 @@ from .constants import (
     config_dir_files_ignored,
     is_macos,
     is_wayland,
+    is_windows,
     kitten_exe,
     unserialize_launch_flag,
     wakeup_io_loop,
@@ -1131,6 +1132,7 @@ class Window:
         self.current_mouse_event_button = 0
         self.current_clipboard_read_ask: bool | None = None
         self.last_cmd_output_start_time = 0.0
+        self.shell_marks_prompts = False
         self.last_cmd_end_notification: tuple[int, 'OnlyWhen'] | None = None
         self.open_url_handler: 'OpenUrlHandler' = None
         self.last_cmd_cmdline = ''
@@ -1343,7 +1345,13 @@ class Window:
 
     @property
     def has_running_program(self) -> bool:
-        return not self.at_prompt and not self.child.has_ended
+        if self.child.has_ended:
+            return False
+        if is_windows and not self.shell_marks_prompts:
+            # The shells of Windows do not mark their prompts, a shell is
+            # running a program when it has started one
+            return bool(self.child.windows_descendants())
+        return not self.at_prompt
 
     def matches(self, field: str, pat: MatchPatternType, active_session: str, most_recent_session: str) -> bool:
         if isinstance(pat, tuple):
@@ -2743,6 +2751,7 @@ class Window:
                 raise ValueError(f'Unknown action in option `notify_on_cmd_finish`: {action}')
 
     def cmd_output_marking(self, is_start: bool | None, cmdline: str = '') -> None:
+        self.shell_marks_prompts = True
         if is_start:
             start_time = monotonic()
             self.last_cmd_output_start_time = start_time

@@ -63,7 +63,27 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     return Py_BuildValue("li", (long)pid, pty_fd);
 }
 
+static PyObject *
+win32_descendants_py(PyObject *self UNUSED, PyObject *pid_) {
+    const unsigned long pid = PyLong_AsUnsignedLong(pid_);
+    if (PyErr_Occurred()) return NULL;
+    size_t count = 0;
+    Win32Process *procs = win32_descendants(pid, &count);
+    if (!procs) return PyErr_Format(PyExc_OSError, "%s", win32_last_error_message());
+    PyObject *ans = PyList_New(0);
+    for (size_t i = 0; i < count && ans; i++) {
+        PyObject *item = Py_BuildValue("ku", procs[i].pid, procs[i].name);
+        if (!item || PyList_Append(ans, item) != 0) Py_CLEAR(ans);
+        Py_XDECREF(item);
+    }
+    free(procs);
+    return ans;
+}
+
 static PyMethodDef module_methods[] = {
+    {"win32_descendants", (PyCFunction)win32_descendants_py, METH_O,
+     "win32_descendants(pid) -> [(pid, name of the executable), ...]\n\n"
+     "The processes started by the process with this pid and by those they started, parents before children."},
     {"spawn_in_conpty", (PyCFunction)spawn_in_conpty, METH_VARARGS,
      "spawn_in_conpty(exe, cwd, argv, env, cols, rows, stdin_handle=0) -> (pid, pty_fd)\n\n"
      "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor.\n"

@@ -10,6 +10,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
+#include <tlhelp32.h>
 #include <mmsystem.h>
 
 // Declared by stdlib.h only with _CRT_RAND_S, which is too late to define when
@@ -899,6 +900,78 @@ win32_spawn(
     free_spawn_data(&d);
     *pty_fd = fd;
     return (pid_t)pi.dwProcessId;
+}
+// }}}
+
+// Process tree {{{
+static bool
+creation_time(DWORD pid, ULONGLONG *ans) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    FILETIME created, exited, kernel, user;
+    const bool ok = GetProcessTimes(h, &created, &exited, &kernel, &user);
+    CloseHandle(h);
+    if (ok) *ans = ((ULONGLONG)created.dwHighDateTime << 32) | created.dwLowDateTime;
+    return ok;
+}
+
+Win32Process *
+win32_descendants(unsigned long root, size_t *num) {
+    *num = 0;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        set_error_message("CreateToolhelp32Snapshot() failed", GetLastError());
+        return NULL;
+    }
+    size_t count = 0, capacity = 0;
+    PROCESSENTRY32W *all = NULL;
+    PROCESSENTRY32W e = {.dwSize = sizeof(e)};
+    for (BOOL ok = Process32FirstW(snapshot, &e); ok; ok = Process32NextW(snapshot, &e)) {
+        if (count >= capacity) {
+            capacity = capacity ? 2 * capacity : 512;
+            PROCESSENTRY32W *n = realloc(all, capacity * sizeof(all[0]));
+            if (!n) break;
+            all = n;
+        }
+        all[count++] = e;
+    }
+    CloseHandle(snapshot);
+    Win32Process *ans = calloc(count + 1, sizeof(Win32Process));
+    DWORD *queue = malloc((count + 1) * sizeof(DWORD));
+    ULONGLONG *created = malloc((count + 1) * sizeof(ULONGLONG));
+    if (!ans || !queue || !created) {
+        free(all);
+        free(ans);
+        free(queue);
+        free(created);
+        set_error_message("Out of memory", ERROR_OUTOFMEMORY);
+        return NULL;
+    }
+    // Breadth first, so parents come before their children. The id of the
+    // parent of a process can be that of a process that exited, then reused,
+    // so children must have been created after their parents.
+    size_t head = 0, tail = 0;
+    if (creation_time(root, &created[0])) {
+        queue[tail++] = root;
+        while (head < tail) {
+            const DWORD parent = queue[head];
+            const ULONGLONG parent_created = created[head++];
+            for (size_t i = 0; i < count && tail <= count; i++) {
+                if (all[i].th32ParentProcessID != parent || all[i].th32ProcessID == parent) continue;
+                ULONGLONG t;
+                if (!creation_time(all[i].th32ProcessID, &t) || t < parent_created) continue;
+                created[tail] = t;
+                queue[tail++] = all[i].th32ProcessID;
+                Win32Process *p = ans + (*num)++;
+                p->pid = all[i].th32ProcessID;
+                wcsncpy(p->name, all[i].szExeFile, sizeof(p->name) / sizeof(p->name[0]) - 1);
+            }
+        }
+    }
+    free(queue);
+    free(created);
+    free(all);
+    return ans;
 }
 // }}}
 

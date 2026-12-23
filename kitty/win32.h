@@ -91,6 +91,13 @@ int win32_pipe_close(int fd);
 pid_t win32_spawn(
     const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, void *stdin_handle,
     int *pty_fd);
+typedef struct {
+    unsigned long pid;
+    wchar_t name[260]; // of the executable
+} Win32Process;
+// The processes started by the process with this pid and by those they
+// started, parents before children, in an array to free(), or NULL on failure
+Win32Process *win32_descendants(unsigned long pid, size_t *count);
 // Closes the ConPTY of a child, given its pipes, which stay open. ConPTY
 // writes the last output of the child and then the output ends. ConPTY keeps
 // running when the child exits, so this is how kitty learns of the end of

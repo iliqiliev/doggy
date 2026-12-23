@@ -1048,6 +1048,14 @@ def cocoa_window_id(os_window_id: int) -> int:
 def win32_window_id(os_window_id: int) -> int:
     pass
 
+def win32_descendants(pid: int) -> list[tuple[int, str]]:
+    pass
+
+def spawn_in_conpty(
+    exe: str | None, cwd: str | None, argv: tuple[str, ...], env: tuple[str, ...], cols: int, rows: int, stdin_handle: int = 0
+) -> tuple[int, int]:
+    pass
+
 def swap_tabs(os_window_id: int, a: int, b: int) -> None: ...
 def reorder_tabs(os_window_id: int, *tab_ids: int) -> None: ...
 def set_active_tab(os_window_id: int, a: int) -> None:

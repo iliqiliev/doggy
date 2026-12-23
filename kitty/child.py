@@ -1019,6 +1019,16 @@ class Child(BaseChild):
             os.close(self.terminal_ready_fd)
         self.terminal_ready_fd = -1
 
+    def windows_descendants(self) -> list[tuple[int, str]]:
+        # The processes started by the program run in ConPTY and by those they
+        # started, parents first, with the names of their executables
+        if not is_windows or not self.pid:
+            return []
+        try:
+            return fast_data_types.win32_descendants(self.pid)
+        except Exception:
+            return []
+
     def cmdline_of_pid(self, pid: int) -> list[str]:
         try:
             ans = cmdline_of_pid(pid)
@@ -1026,6 +1036,9 @@ class Child(BaseChild):
             ans = []
         if not ans and pid in (self.pid, self.root_pid):
             ans = list(self.argv)
+        if not ans and is_windows:
+            # The name of the executable will have to do
+            ans = [name for q, name in self.windows_descendants() if q == pid][:1]
         return ans
 
     def process_desc(self, pid: int) -> ProcessDesc:
@@ -1040,6 +1053,10 @@ class Child(BaseChild):
     def foreground_processes(self) -> list[ProcessDesc]:
         if self.child_fd is None:
             return []
+        if is_windows:
+            # There are no process groups, the program started last is taken to be in the foreground
+            d = self.windows_descendants()
+            return [self.process_desc(d[-1][0])] if d else []
         try:
             pgrp = os.tcgetpgrp(self.child_fd)
             foreground_processes = processes_in_group(pgrp) if pgrp >= 0 else []
@@ -1185,6 +1202,10 @@ class Child(BaseChild):
         return pid
 
     def get_pid_for_cwd(self, oldest: bool = False) -> int | None:
+        if is_windows:
+            if d := self.windows_descendants():
+                return d[0][0] if oldest else d[-1][0]
+            return self.root_pid
         with suppress(Exception):
             assert self.child_fd is not None
             pgrp = os.tcgetpgrp(self.child_fd)

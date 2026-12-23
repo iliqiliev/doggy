@@ -96,6 +96,7 @@ def main() -> None:
     num = copy_dll_dependencies(modules + exes + extensions, bindir)
     # fontconfig
     shutil.copytree(os.path.join(sysroot, 'etc', 'fonts'), os.path.join(dest, 'etc', 'fonts'))
+    shutil.copy2(os.path.join(src, 'windows', '55-kitty-windows.conf'), os.path.join(dest, 'etc', 'fonts', 'conf.d'))
     print(f'Put kitty, with {num} DLLs, into {dest}')
     if not skip_shaders:
         compile_shaders(libdir)

@@ -1462,6 +1462,12 @@ dispatch_csi(PS *self) {
                 break;
             }
             switch (params[0]) {
+#ifdef _WIN32
+                // ConPTY turns calls of ShowWindow() on the console window into these,
+                // starting with one when it starts, programs do not minimize kitty
+                case 1:
+                case 2: break;
+#endif
                 case 4:
                 case 8: REPORT_ERROR("Escape codes to resize text area are not supported"); break;
                 case 14:

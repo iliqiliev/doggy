@@ -3,7 +3,8 @@
 
 # Downloads the Windows builds of the libraries kitty needs, and everything they
 # depend on, from MSYS2 into build/windows/sysroot, for use when cross compiling.
-# Also downloads ConPTY into build/windows/conpty
+# Also downloads ConPTY into build/windows/conpty, and the Symbols Nerd Font that
+# kitty includes into fonts, where setup.py puts it on other systems
 #
 # With the argument mesa, instead puts the DLLs of Mesa that its opengl32.dll
 # needs into build/windows/mesa, for software rendering on machines without
@@ -46,10 +47,16 @@ SLANG_URL = f'https://github.com/shader-slang/slang/releases/download/v{SLANG_VE
 # slang-llvm is only needed for compiling to CPU code
 SLANG_DLLS = 'slang-compiler.dll', 'slang-glslang.dll', 'slang-glsl-module.dll'
 CONPTY_FILES = 'runtimes/win-x64/native/conpty.dll', 'build/native/runtimes/x64/OpenConsole.exe'
+# kitty's CI uses the latest version
+NERD_FONTS_VERSION = '3.5.1'
+NERD_FONTS_SHA256 = '01172f37db8543edb102e5cb5c64101c9f4686630804d49b419aa07b23a69996'
+NERD_FONTS_URL = f'https://github.com/ryanoasis/nerd-fonts/releases/download/v{NERD_FONTS_VERSION}/NerdFontsSymbolsOnly.tar.xz'
+NERD_FONT = 'SymbolsNerdFontMono-Regular.ttf'
 # Compiler runtime packages: the runtime DLLs are needed, the compiler is not
 SKIP = {PREFIX + x for x in ('gcc', 'binutils', 'crt', 'headers', 'tcl', 'tk', 'tzdata')}
 
-base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'build', 'windows')
+src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+base = os.path.join(src, 'build', 'windows')
 cache = os.path.join(base, 'packages')
 sysroot = os.path.join(base, 'sysroot')
 
@@ -214,7 +221,12 @@ def main() -> None:
         for x in CONPTY_FILES:
             with open(os.path.join(conpty, os.path.basename(x)), 'wb') as f:
                 f.write(zf.read(x))
-    print(f'Installed {len(packages)} packages, simde and ConPTY into {base}')
+    fonts = os.path.join(src, 'fonts')
+    if not os.path.exists(os.path.join(fonts, NERD_FONT)):
+        path = cached_download(NERD_FONTS_URL, f'nerd-fonts-{NERD_FONTS_VERSION}.tar.xz', NERD_FONTS_SHA256)
+        os.makedirs(fonts, exist_ok=True)
+        subprocess.check_call(['tar', '-xf', path, '-C', fonts, NERD_FONT])
+    print(f'Installed {len(packages)} packages, simde and ConPTY into {base}, and {NERD_FONT} into {fonts}')
 
 
 if __name__ == '__main__':

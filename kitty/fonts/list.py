@@ -35,10 +35,19 @@ def as_json(indent: int | None = None) -> str:
 def main(argv: Sequence[str]) -> None:
     import os
 
-    from kitty.constants import kitten_exe, kitty_exe
+    from kitty.constants import kitten_available, kitten_exe, kitty_exe
 
     argv = list(argv)
-    if '--psnames' in argv:
+    psnames = '--psnames' in argv
+    if psnames:
         argv.remove('--psnames')
+    if not kitten_available():
+        # Without the interactive font chooser, such as on Windows, list the fonts as text
+        for family, fonts in sorted(create_family_groups().items()):
+            print(family)
+            if psnames:
+                for f in fonts:
+                    print('   ', f['full_name'], f'({f["postscript_name"]})')
+        return
     os.environ['KITTY_PATH_TO_KITTY_EXE'] = kitty_exe()
     os.execlp(kitten_exe(), 'kitten', 'choose-fonts')

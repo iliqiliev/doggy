@@ -336,6 +336,31 @@ def powershell_serialize_env(env: dict[str, str]) -> str:
     return '\n'.join(ans)
 
 
+def setup_cmd_env(env: dict[str, str], argv: list[str]) -> None:
+    # cmd runs no code at its prompt, but its prompt can have escape codes, $E
+    # is ESC. They mark the prompt and report the working directory and the
+    # title. cmd does not redraw its prompt and cannot mark where the output of
+    # a command starts, so kitty tells if it runs a program by the processes it
+    # started. With /c (or /r) it runs a command and shows no prompt, except
+    # for the commands of batch files echoed with one.
+    if any(x[:2].lower() in ('/c', '/r') for x in argv[1:]):
+        return
+    prompt = env.get('PROMPT') or '$P$G'
+    if '133;A' in prompt:  # cmd run by a cmd in kitty
+        return
+    opts = env.get('KITTY_SHELL_INTEGRATION', '').split()
+    st = '$E\\'
+    before = after = ''
+    if 'no-prompt-mark' not in opts:
+        before, after = f'$E]133;A;redraw=0{st}', f'$E]133;B{st}'
+    if 'no-cwd' not in opts:
+        before += f'$E]9;9;"$P"{st}'
+    if 'no-title' not in opts:
+        before += f'$E]2;$P{st}'
+    if before:
+        env['PROMPT'] = before + prompt + after
+
+
 ENV_MODIFIERS = {
     'fish': setup_fish_env,
     'zsh': setup_zsh_env,
@@ -343,6 +368,7 @@ ENV_MODIFIERS = {
     'brush': setup_brush_env,
     'powershell': setup_powershell_env,
     'pwsh': setup_powershell_env,
+    'cmd': setup_cmd_env,
 }
 
 ENV_SERIALIZERS: dict[str, Callable[[dict[str, str]], str]] = {
@@ -374,7 +400,7 @@ def serialize_env(path: str, env: dict[str, str]) -> str:
     if not env:
         return ''
     name = get_supported_shell_name(path)
-    if not name:
+    if not name or name not in ENV_SERIALIZERS:
         raise ValueError(f'{path} is not a supported shell')
     return ENV_SERIALIZERS[name](env)
 
@@ -387,7 +413,8 @@ def unsafe_pat() -> re.Pattern[str]:
 def join(path: str, cmd: Iterable[str]) -> str:
     name = get_supported_shell_name(path)
     _find_unsafe = unsafe_pat().search
-    if not name:
+    # cmd cannot run the command at startup that the integration of the other shells runs
+    if not name or name == 'cmd':
         raise ValueError(f'{path} is not a supported shell')
     q = QUOTERES.get(name, as_str_literal)
 

@@ -230,6 +230,30 @@ class ShellIntegration(BaseTest):
         ):
             t(argv, None)
 
+    def test_cmd_prompt(self):
+        from kitty.shell_integration import join, setup_cmd_env
+
+        def t(argv: list[str], prompt: str | None = None, ksi: str = 'enabled') -> str | None:
+            env = {'KITTY_SHELL_INTEGRATION': ksi}
+            if prompt is not None:
+                env['PROMPT'] = prompt
+            setup_cmd_env(env, argv)
+            return env.get('PROMPT')
+
+        marks = '$E]133;A;redraw=0$E\\$E]9;9;"$P"$E\\$E]2;$P$E\\'
+        self.ae(t(['cmd.exe']), marks + '$P$G$E]133;B$E\\')
+        self.ae(t(['cmd', '/k', 'echo'], '$T $P$G'), marks + '$T $P$G$E]133;B$E\\')
+        self.ae(t(['cmd'], ksi='no-cwd no-title'), '$E]133;A;redraw=0$E\\$P$G$E]133;B$E\\')
+        self.ae(t(['cmd'], ksi='no-cwd no-title no-prompt-mark'), None)
+        for argv in (['cmd', '/c', 'dir'], ['cmd', '/S', '/C', 'dir'], ['cmd', '/r', 'x'], ['cmd', '/cdir']):
+            self.assertIsNone(t(argv), argv)
+        nested = marks + '$P$G$E]133;B$E\\'
+        self.ae(t(['cmd'], nested), nested)
+        with self.assertRaises(ValueError):
+            join('cmd.exe', ['echo', 'x'])
+        with self.assertRaises(ValueError):
+            serialize_env('cmd.exe', {'A': 'b'})
+
     @unittest.skipUnless(shutil.which('bash'), 'bash not installed')
     def test_bash_sudo_parser(self):
         if self.with_kitten:

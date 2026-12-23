@@ -22,7 +22,7 @@ Working on Windows:
 
 * [x] Tabs, splits, layouts and several OS windows
 * [x] PowerShell, cmd, brush and other shells, through ConPTY
-* [x] Shell integration for PowerShell and brush
+* [x] Shell integration for PowerShell and brush, and for cmd without the marks of command output
 * [x] kitty.conf, live config reload and themes that follow the light or dark mode of Windows
 * [x] Fonts, images and the kitty keyboard protocol
 * [x] Kittens such as icat, ssh, diff, hints, themes, transfer and choose-app
@@ -37,7 +37,6 @@ Not working on Windows:
 * [ ] The desktop UI kitten (it needs freedesktop portals)
 * [ ] Domains and `kitten domain` (they pass file descriptors over UNIX sockets)
 * [ ] Shared connections in the ssh kitten (Windows OpenSSH has no ControlMaster)
-* [ ] Shell integration for cmd
 * [ ] An installer of its own (there are Scoop and zips) and code signing
 
 '''

@@ -194,6 +194,24 @@ integration. How it does so varies for different shells.
       ``PS0`` before it adds the command to its history, so the title
       of the window, while a command runs, is the previous command.
 
+   .. tab-item:: PowerShell
+
+      On Windows, PowerShell, both Windows PowerShell and PowerShell 7, runs
+      no script named in its environment when it starts, so kitty adds
+      ``-NoExit -Command`` to its command line, to load the integration script,
+      when it is not run with a command or a script of its own. The script
+      wraps the ``prompt`` function and, with PSReadLine, the :kbd:`Enter` key.
+
+   .. tab-item:: cmd
+
+      On Windows, cmd runs no code at its prompt, so kitty adds escape codes
+      to its ``PROMPT`` environment variable, or the default prompt, ``$P$G``.
+      They mark the prompt and report the current directory and the title.
+      cmd cannot tell where the output of commands starts, so the features
+      that need that, such as :sc:`show_last_command_output`, do not work
+      with it, and kitty tells if it runs a program by the processes it
+      started. Nothing is changed when cmd is run with ``/c``.
+
 
 Then, when launching the shell, kitty sets the environment variable
 :envvar:`KITTY_SHELL_INTEGRATION` to the value of the :opt:`shell_integration`

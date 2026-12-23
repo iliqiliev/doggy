@@ -1065,10 +1065,16 @@ def generate_ssh_kitten_data() -> None:
             files.add(path.replace(os.sep, '/'))
     dest = 'tools/tui/shell_integration/data_generated.bin'
 
+    # Files have no executable bit on Windows, where this is run when building
+    # for Windows
+    executables = {'shell-integration/ssh/kitty', 'shell-integration/ssh/kitten'}
+
     def normalize(t: tarfile.TarInfo) -> tarfile.TarInfo:
         t.uid = t.gid = 0
         t.uname = t.gname = ''
         t.mtime = 0
+        if os.name == 'nt' and t.isfile():
+            t.mode = 0o755 if t.name in executables else 0o644
         return t
 
     if newer(dest, *files):

@@ -632,7 +632,7 @@ def get_editor_from_env_vars(opts: Options | None = None) -> list[str]:
         if ans and which(next(shlex_split(ans)), only_system=True):
             break
     else:
-        ans = 'vim'
+        ans = 'notepad.exe' if is_windows else 'vim'  # Windows always has Notepad
     return list(shlex_split(ans))
 
 

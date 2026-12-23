@@ -678,10 +678,12 @@ screen_of_child(ChildMonitor *self, id_type id) {
 
 void
 schedule_write_to_child_if_possible(id_type id, const char *data, size_t sz, bool *found, bool *too_much_data, size_t keep_space) {
-    children_mutex(lock);
-    ChildMonitor *self = the_monitor;
     *found = false;
     *too_much_data = false;
+    // There are no children without a monitor, for example, in tests
+    if (!the_monitor) return;
+    children_mutex(lock);
+    ChildMonitor *self = the_monitor;
     size_t limit = write_buf_limit > keep_space ? write_buf_limit - keep_space : 0;
     for (Screen *screen = screen_of_child(self, id); screen; screen = NULL) {
         screen_mutex(lock, write);
@@ -708,6 +710,7 @@ bool
 schedule_write_to_child(id_type id, unsigned num, ...) {
     va_list ap;
     bool too_much_data = false, found = false;
+    if (!the_monitor) return false; // there are no children without a monitor, for example, in tests
 #define get_next_arg(ap)             \
     data = va_arg(ap, const char *); \
     szval = va_arg(ap, size_t);
@@ -719,7 +722,7 @@ schedule_write_to_child(id_type id, unsigned num, ...) {
 
 bool
 schedule_write_to_child_python(id_type id, const char *prefix, PyObject *ap, const char *suffix) {
-    if (!PyTuple_Check(ap)) return false;
+    if (!PyTuple_Check(ap) || !the_monitor) return false;
     bool has_prefix = prefix && prefix[0], has_suffix = suffix && suffix[0];
     const size_t extra = (has_prefix ? 1 : 0) + (has_suffix ? 1 : 0);
     size_t num = PyTuple_GET_SIZE(ap) + extra;

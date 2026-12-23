@@ -77,7 +77,7 @@ jobs:
             run: |
                 python3 windows/bundle.py
                 version=$(python3 -c 'import setup; print(".".join(map(str, setup.version)))')
-                name="kitty-${version}-windows-x64-$(git rev-parse --short HEAD)"
+                name="doggy-${version}-windows-x64-$(git rev-parse --short HEAD)"
                 mv build/windows/kitty.zip "build/windows/$name.zip"
                 echo "ZIP_NAME=$name" >> "$GITHUB_ENV"
 
@@ -136,9 +136,9 @@ jobs:
           - name: Replace the assets of the release
             run: |
                 if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-                    tag="${GITHUB_REF#refs/tags/}" title="kitty for Windows ${GITHUB_REF#refs/tags/windows-v}" flags=()
+                    tag="${GITHUB_REF#refs/tags/}" title="doggy ${GITHUB_REF#refs/tags/windows-v}, kitty for Windows" flags=()
                 else
-                    tag=windows-latest title="kitty for Windows (latest build of the windows branch)" flags=(--prerelease)
+                    tag=windows-latest title="doggy, kitty for Windows (latest build of the windows branch)" flags=(--prerelease)
                 fi
                 notes="Built from ${GITHUB_SHA} of the ${GITHUB_REF_NAME} branch. Unzip and run kitty\\bin\\kitty.exe."
                 if gh release view "$tag" > /dev/null 2>&1; then

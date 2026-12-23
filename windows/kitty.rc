@@ -1,6 +1,7 @@
 // The resources of kitty.exe: the manifest, see utf8.manifest, the icon and
 // the version information, whose FileDescription Windows shows as the name of
-// kitty, for example, in its notifications and in the Task Manager.
+// kitty, for example, in its notifications and in the Task Manager. This fork
+// is named doggy there, the files keep the kitty names.
 // 1 is CREATEPROCESS_MANIFEST_RESOURCE_ID and 24 is RT_MANIFEST
 #include <winver.h>
 1 24 "utf8.manifest"
@@ -17,12 +18,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "Kovid Goyal"
-            VALUE "FileDescription", "kitty"
+            VALUE "FileDescription", "doggy"
             VALUE "FileVersion", KITTY_VERSION_STRING
             VALUE "InternalName", "kitty"
             VALUE "LegalCopyright", "Copyright (C) Kovid Goyal, GPLv3"
             VALUE "OriginalFilename", "kitty.exe"
-            VALUE "ProductName", "kitty"
+            VALUE "ProductName", "doggy"
             VALUE "ProductVersion", KITTY_VERSION_STRING
         END
     END

@@ -1,12 +1,27 @@
 == Fork
 
-This fork ports kitty to Windows. It is a `slop` port, written mostly by an
-AI coding agent, so expect no guarantees and please don't report its bugs
-upstream.
+doggy is a fork of kitty that ports it to Windows. It is a `slop` port,
+written mostly by an AI coding agent, so expect no guarantees, and please
+don't report its bugs upstream. The programs keep the kitty names (`kitty.exe`,
+`kitten.exe`, `~/.config/kitty`, `TERM=xterm-kitty`), so programs that support
+kitty work with it.
 
 Get the latest build from the
-https://github.com/iliqiliev/kitty/releases/tag/windows-latest[windows-latest release],
+https://github.com/iliqiliev/doggy/releases/tag/windows-latest[windows-latest release],
 unzip it and run `kitty\bin\kitty.exe`. The code is on the `windows` branch.
+
+Working on Windows:
+
+* [x] Tabs, splits, layouts and several OS windows
+* [x] PowerShell, cmd, brush and other shells, through ConPTY
+* [x] Shell integration for PowerShell and brush
+* [x] kitty.conf, live config reload and themes that follow the light or dark mode of Windows
+* [x] Fonts, images and the kitty keyboard protocol
+* [x] Kittens such as icat, ssh, diff, hints, themes, transfer and choose-app
+* [x] Remote control with `kitten @`
+* [x] Drag and drop of files and text, both ways
+* [x] Notifications
+* [x] Software rendering on machines without OpenGL 3.1
 
 Not working on Windows:
 

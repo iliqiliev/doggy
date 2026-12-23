@@ -7,6 +7,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import unittest
 from contextlib import suppress
 from select import select
 from types import SimpleNamespace
@@ -317,6 +318,8 @@ class LaunchWrapperTest(BaseTest):
         # Fork a Child with spawning faked, returning the Child and the
         # exe and argv that would have been spawned, the other arguments to
         # spawn() are in self.spawn_args
+        if is_windows:
+            self.skipTest('Fakes spawn(), with which children are started on POSIX systems')
         from kitty import child as child_module
         from kitty.launch_wrapper import load_prefix_func
 
@@ -464,6 +467,8 @@ class LaunchWrapperTest(BaseTest):
     def test_process_exit_reported_by_run_shell(self):
         # The pid of the child is added to the env var by spawn() in the
         # child, and run-shell only uses the pipe if it matches its pid
+        if is_windows:
+            self.skipTest('The pipe of process exit tokens is passed by spawn() on POSIX systems')
         from kitty.child import openpty
         from kitty.fast_data_types import spawn
         from kitty.launch import process_exit_token_pipe
@@ -1004,6 +1009,7 @@ class FirstWindowExitCodeTest(BaseTest):
             first.callbacks[0](3 << 8, None)
             self.ae(boss.first_window_exit_code.wait_for_exit(), 3)
 
+    @unittest.skipIf(is_windows, 'Uses POSIX shells, process groups and signals')
     def test_first_window_exit_code(self) -> None:
         from kitty.boss import FirstWindowExitCode
 

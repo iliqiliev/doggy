@@ -191,7 +191,7 @@ integration. How it does so varies for different shells.
       one given with ``--rcfile``. As with bash, login shells, which do
       not load an rcfile, are not changed: source the script in them as
       described in :ref:`manual_shell_integration`. brush expands
-      :envvar:`PS0` before it adds the command to its history, so the title
+      ``PS0`` before it adds the command to its history, so the title
       of the window, while a command runs, is the previous command.
 
 

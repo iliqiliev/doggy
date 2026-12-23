@@ -299,6 +299,17 @@ is_listened_on(const struct sockaddr_un *addr) {
     return ans;
 }
 
+// Whether path is an AF_UNIX socket, a reparse point of its own kind, so that
+// no other file is ever removed as a stale socket
+static bool
+is_unix_socket_file(const char *path) {
+    WIN32_FIND_DATAA data;
+    HANDLE h = FindFirstFileA(path, &data);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    return (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && data.dwReserved0 == IO_REPARSE_TAG_AF_UNIX;
+}
+
 int
 win32_unix_listen(const char *path, char *error_message, size_t error_message_sz) {
 #define fail(...)                                                    \
@@ -325,6 +336,10 @@ win32_unix_listen(const char *path, char *error_message, size_t error_message_sz
     }
     if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
         int err = WSAGetLastError();
+        if (err == WSAEADDRINUSE && !is_unix_socket_file(path)) {
+            errno = EADDRINUSE;
+            fail("A file that is not a socket already exists at %s", path);
+        }
         if (err == WSAEADDRINUSE && !is_listened_on(&addr) && DeleteFileA(path)) {
             // A socket left behind by a kitty that was killed
             if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) != SOCKET_ERROR) err = 0;

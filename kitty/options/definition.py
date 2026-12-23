@@ -3371,7 +3371,7 @@ kitty is started without :option:`kitty --session` or a command to run. The save
 once it has been restored. On macOS, it is encrypted, with a key stored in your login keychain. Note
 that despite the encryption any process that runs as you can access the stored session data.
 On Linux, it is not encrypted and this requires a desktop portal that supports monitoring the
-session state. See :ref:`restore_after_logout` for details.
+session state. On Windows, it is not encrypted either. See :ref:`restore_after_logout` for details.
 """,
 )
 

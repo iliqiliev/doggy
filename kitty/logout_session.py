@@ -16,7 +16,8 @@
 #
 # On macOS, the OS asks kitty to quit when the user logs out and the snapshot is saved when the quit is confirmed. On Linux, the
 # desktop portal tells kitty that the session is about to end and kitty is then killed, so the snapshot is saved immediately and is
-# deleted if the logout is cancelled.
+# deleted if the logout is cancelled. On Windows, the same happens with the WM_QUERYENDSESSION and WM_ENDSESSION messages and
+# snapshots are not encrypted, as on Linux.
 #
 # An instance that saved a snapshot holds a lock on a file in it for as long as it is running, so that the snapshot of an instance
 # that is still running, for example because the logout was cancelled, is never claimed. The kernel releases the lock when the
@@ -32,7 +33,7 @@ from contextlib import suppress
 from gettext import gettext as _
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
-from .constants import cache_dir, clear_handled_signals, is_macos, kitty_exe
+from .constants import cache_dir, clear_handled_signals, is_macos, is_windows, kitty_exe
 from .fast_data_types import AES256GCMDecrypt, AES256GCMEncrypt, Screen, Secret, application_logout_requested_at, get_options, monotonic, random_secret
 from .options.types import Options
 from .typing_compat import BossType
@@ -536,7 +537,8 @@ def start_instance_for_snapshot(snapshot: Snapshot) -> None:
         stdin=subprocess.DEVNULL,
         start_new_session=True,
         close_fds=True,
-        preexec_fn=clear_handled_signals,
+        # Windows has no signals to restore and does not support preexec_fn
+        preexec_fn=None if is_windows else clear_handled_signals,
     )
 
 
@@ -577,8 +579,10 @@ def restore_snapshots(opts: Options, argv: tuple[str, ...]) -> RestoredSnapshot 
 
 def delete_snapshot(path: str) -> None:
     with lock_with_file(lock_path(os.path.dirname(path))):
-        remove_snapshot(path, get_key_store())
+        # Released first, as open files cannot be deleted on Windows, the lock on the snapshots directory prevents the snapshot
+        # from being claimed meanwhile
         release_saver_lock(path)
+        remove_snapshot(path, get_key_store())
 
 
 def finish_restore(path: str) -> None:

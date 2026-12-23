@@ -95,6 +95,30 @@ _glfwPlatformInputColorScheme(GLFWColorScheme appearance UNUSED) {
 }
 // }}}
 
+// Session state {{{
+// Windows asks the top-level windows, including hidden ones such as the
+// helper window, whether the session can end when the user logs out, restarts
+// or shuts down, and then tells them whether it is ending. The process is
+// terminated soon after it is. These are reported with the states of the
+// Inhibit desktop portal, as on Linux.
+#define SESSION_STATE_RUNNING 1
+#define SESSION_STATE_QUERY_END 2
+#define SESSION_STATE_ENDING 3
+typedef void (*GLFWDBussessionstatefun)(uint32_t);
+static GLFWDBussessionstatefun session_state_callback = NULL;
+
+GLFWAPI bool
+glfwDBusMonitorSessionState(GLFWDBussessionstatefun callback) {
+    session_state_callback = callback;
+    return true;
+}
+
+static void
+report_session_state(uint32_t state) {
+    if (session_state_callback) session_state_callback(state);
+}
+// }}}
+
 // Event loop {{{
 static void
 tick(void) {
@@ -130,6 +154,13 @@ helper_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 }
             }
             break;
+        case WM_QUERYENDSESSION:
+            // Kitty never blocks the end of the session, it only saves its state
+            report_session_state(SESSION_STATE_QUERY_END);
+            return TRUE;
+        case WM_ENDSESSION:
+            report_session_state(wparam ? SESSION_STATE_ENDING : SESSION_STATE_RUNNING);
+            return 0;
         case WM_DISPLAYCHANGE: _glfwPollMonitorsWin32(); break;
         case WM_KITTY_START_DRAG: _glfwRunDragWin32((GLFWid)lparam); return 0;
         case WM_RENDERFORMAT: _glfwRenderClipboardFormatWin32((UINT)wparam); return 0;

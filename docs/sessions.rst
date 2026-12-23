@@ -301,9 +301,9 @@ enable this, set :opt:`restore_session_after_logout` in :file:`kitty.conf`::
 
     restore_session_after_logout yes
 
-This works on macOS and on Linux, where it needs a desktop portal that supports
-monitoring the session state (version 3 of the Inhibit portal), such as the one
-used by GNOME. The state of every kitty instance is saved as a session file,
+This works on macOS, on Windows and on Linux, where it needs a desktop portal
+that supports monitoring the session state (version 3 of the Inhibit portal),
+such as the one used by GNOME. The state of every kitty instance is saved as a session file,
 including the size, position and state of every OS Window, and the scrollback
 of every window. The next time kitty is started, it restores
 the state of the instance that had the same command line arguments, and starts
@@ -339,12 +339,17 @@ directory and is readable only by you, like your shell history. It is saved when
 the desktop says that the session is about to end, and deleted again if the
 logout is cancelled, for example, by another application.
 
+On Windows, the saved state is not encrypted either and is saved in the same
+way, when Windows asks applications whether the session can end. kitty never
+holds up the logout. As on Linux, kitty is not started again by Windows, the
+state is restored the next time you start it.
+
 If your session is not restored on macOS, any errors are written to the system
 log, where you can see them with::
 
     /usr/bin/log show --last 1d --predicate 'processImagePath contains "kitty" and messageType == error'
 
-On Linux, they are written to the standard error of kitty.
+On Linux and Windows, they are written to the standard error of kitty.
 
 Managing multi tab sessions in a single OS Window
 ----------------------------------------------------

@@ -1104,6 +1104,7 @@ class TestSessions(BaseTest):
         lock_snapshot_for_saver(path)
         delete_snapshot(path)
         self.assertIsNone(ls.saver_lock)
+        self.assertFalse(os.path.exists(path))
         shutil.rmtree(base)
         ks.keys.clear()
 

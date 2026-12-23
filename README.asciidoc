@@ -1,3 +1,24 @@
+== Fork
+
+This fork ports kitty to Windows. It is a `slop` port, written mostly by an
+AI coding agent, so expect no guarantees and please don't report its bugs
+upstream.
+
+Get the latest build from the
+https://github.com/iliqiliev/kitty/releases/tag/windows-latest[windows-latest release],
+unzip it and run `kitty\bin\kitty.exe`. The code is on the `windows` branch.
+
+Not working on Windows:
+
+* [ ] Panels and the quick access terminal
+* [ ] The desktop UI kitten (it needs freedesktop portals)
+* [ ] Domains and `kitten domain` (they pass file descriptors over UNIX sockets)
+* [ ] Shared connections in the ssh kitten (Windows OpenSSH has no ControlMaster)
+* [ ] Shell integration for cmd
+* [ ] An installer: there is only a zip, and it is not code signed
+
+'''
+
 = kitty - the fast, feature-rich, cross-platform, GPU based terminal
 
 If you live in the terminal, *kitty* is made for **you**!

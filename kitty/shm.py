@@ -13,6 +13,7 @@ import stat
 import struct
 from typing import Literal, cast
 
+from kitty.constants import is_windows
 from kitty.fast_data_types import SHM_NAME_MAX, shm_open, shm_unlink
 
 
@@ -199,3 +200,119 @@ class SharedMemory:
             except FileNotFoundError:
                 pass
             self._name = ''
+
+
+class WindowsSharedMemory(SharedMemory):
+    """
+    On Windows shared memory objects are named file mappings backed by the
+    paging file, as in the shm package of kitten. A file mapping exists only
+    while a handle to it is open, there is nothing to unlink. So that the
+    objects this process creates outlive close(), as POSIX objects do, for
+    the processes that read them, close() keeps the handle of the object
+    open, and only unlink() closes it, otherwise the object exists until the
+    process exits.
+    """
+
+    _handle: int = 0
+    _owner: bool = False
+    _closed: bool = False
+    _unlinked: bool = False
+
+    def __init__(
+        self,
+        name: str = '',
+        size: int = 0,
+        readonly: bool = False,
+        mode: int = stat.S_IREAD | stat.S_IWRITE,
+        prefix: str = 'kitty-',
+        unlink_on_exit: bool = False,
+        ignore_close_failure: bool = False,
+    ):
+        import _winapi
+
+        self.unlink_on_exit = unlink_on_exit
+        self.ignore_close_failure = ignore_close_failure
+        if size < 0:
+            raise TypeError("'size' must be a non-negative integer")
+        if size and name:
+            raise TypeError('Cannot specify both name and size')
+        if not name:
+            if not size:
+                raise TypeError("'size' must be > 0")
+            for i in range(30):
+                q = make_filename(prefix)
+                h = _winapi.CreateFileMapping(
+                    _winapi.INVALID_HANDLE_VALUE, _winapi.NULL, _winapi.PAGE_READWRITE, (size >> 32) & 0xFFFFFFFF, size & 0xFFFFFFFF, q)
+                if _winapi.GetLastError() == _winapi.ERROR_ALREADY_EXISTS:
+                    _winapi.CloseHandle(h)
+                    continue
+                self._handle, self._owner, name = h, True, q
+                break
+            else:
+                raise OSError(f'Failed to create a uniquely named SHM object, try shortening the prefix from: {prefix}')
+        else:
+            if '\\' in name:
+                raise ValueError(f'Invalid name for a shared memory object: {name!r}')
+            READ_CONTROL = 0x00020000
+            try:
+                self._handle = _winapi.OpenFileMapping(_winapi.FILE_MAP_READ | READ_CONTROL, False, name)
+            except OSError as e:
+                if e.winerror == 2:  # ERROR_FILE_NOT_FOUND
+                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name) from e
+                raise
+            # The size of a view is known only in whole pages
+            p = _winapi.MapViewOfFile(self._handle, _winapi.FILE_MAP_READ, 0, 0, 0)
+            try:
+                size = _winapi.VirtualQuerySize(p)
+            finally:
+                _winapi.UnmapViewOfFile(p)
+        self._name = name
+        try:
+            self._mmap = mmap.mmap(-1, size, tagname=name, access=mmap.ACCESS_READ if readonly else mmap.ACCESS_WRITE)
+        except OSError:
+            self._close_handle()
+            raise
+        self._size = size
+
+    def _close_handle(self) -> None:
+        if self._handle:
+            import _winapi
+
+            _winapi.CloseHandle(self._handle)
+            self._handle = 0
+
+    def fileno(self) -> int:
+        return -1
+
+    def verify_owner_and_mode(self) -> None:
+        from kitty.fast_data_types import win32_handle_owned_by_current_user
+
+        # The default security of named objects allows access only to their
+        # owner, SYSTEM and administrators
+        if not self._handle or not win32_handle_owned_by_current_user(self._handle):
+            raise ValueError(f'Incorrect owner on shared memory object: {self.name}')
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._mmap is not None:
+            try:
+                self._mmap.close()
+            except BufferError:
+                if not self.ignore_close_failure:
+                    raise
+            self._mmap = None
+        if not self._owner or self._unlinked:
+            self._close_handle()
+
+    def unlink(self) -> None:
+        if self._unlinked:
+            return
+        self._unlinked = True
+        if self._closed:
+            self._close_handle()
+
+
+if is_windows:
+    SharedMemory = WindowsSharedMemory  # type: ignore[misc]

@@ -14,6 +14,7 @@
 #include <winternl.h>
 #include <mmsystem.h>
 #include <shellapi.h>
+#include <aclapi.h>
 
 // Declared by stdlib.h only with _CRT_RAND_S, which is too late to define when
 // stdlib.h was already included, as it is by compat.h
@@ -80,6 +81,24 @@ win32_read_shared_memory(const char *name, size_t offset, size_t sz, size_t max_
         ok = false;
     }
     UnmapViewOfFile(view);
+    return ok;
+}
+
+bool
+win32_kernel_object_owned_by_current_user(void *handle) {
+    PSID owner = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (GetSecurityInfo((HANDLE)handle, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL, &sd) != ERROR_SUCCESS) return false;
+    bool ok = false;
+    HANDLE token;
+    if (owner && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        union { TOKEN_USER user; TOKEN_OWNER owner; char buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } info;
+        DWORD len;
+        if (GetTokenInformation(token, TokenUser, &info, sizeof(info), &len) && EqualSid(owner, info.user.User.Sid)) ok = true;
+        else if (GetTokenInformation(token, TokenOwner, &info, sizeof(info), &len) && EqualSid(owner, info.owner.Owner)) ok = true;
+        CloseHandle(token);
+    }
+    LocalFree(sd);
     return ok;
 }
 

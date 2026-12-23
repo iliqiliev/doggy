@@ -104,6 +104,11 @@ Win32Process *win32_descendants(unsigned long pid, size_t *count);
 // trailing separator, except at the root of a drive. Returns false with the
 // error in win32_last_error_message() when the process cannot be opened.
 bool win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t **cmdline);
+// Whether the owner of the kernel object of this handle, which must have
+// READ_CONTROL access, is the user of this process or the default owner of
+// the objects it creates, which for elevated administrators is the
+// Administrators group.
+bool win32_kernel_object_owned_by_current_user(void *handle);
 // Notifications, shown as balloons of an icon in the notification area,
 // which Windows 10 and later show as toasts. Only one is shown at a time, a
 // new one replaces the previous one. Must be called on the main thread, whose

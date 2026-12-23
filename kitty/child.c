@@ -154,6 +154,14 @@ win32_unix_listen_py(PyObject *self UNUSED, PyObject *args) {
     return PyLong_FromLong(fd);
 }
 
+static PyObject *
+win32_handle_owned_by_current_user_py(PyObject *self UNUSED, PyObject *handle) {
+    void *h = PyLong_AsVoidPtr(handle);
+    if (!h && PyErr_Occurred()) return NULL;
+    if (win32_kernel_object_owned_by_current_user(h)) Py_RETURN_TRUE;
+    Py_RETURN_FALSE;
+}
+
 static PyMethodDef module_methods[] = {
     {"win32_process_info", (PyCFunction)win32_process_info_py, METH_O,
      "win32_process_info(pid) -> (path of the executable, current directory, command line as a list)\n\n"
@@ -162,6 +170,9 @@ static PyMethodDef module_methods[] = {
      "win32_unix_send(path, data) -> None\n\nSend data to the AF_UNIX socket at path, which Python on Windows cannot do."},
     {"win32_unix_listen", (PyCFunction)win32_unix_listen_py, METH_VARARGS,
      "win32_unix_listen(path) -> fd\n\nListen on a new AF_UNIX socket at path, which Python on Windows cannot do."},
+    {"win32_handle_owned_by_current_user", (PyCFunction)win32_handle_owned_by_current_user_py, METH_O,
+     "win32_handle_owned_by_current_user(handle) -> bool\n\n"
+     "Whether the kernel object of the handle, which needs READ_CONTROL access, is owned by the user of this process."},
     {"win32_descendants", (PyCFunction)win32_descendants_py, METH_O,
      "win32_descendants(pid) -> [(pid, name of the executable), ...]\n\n"
      "The processes started by the process with this pid and by those they started, parents before children."},

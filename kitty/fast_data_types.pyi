@@ -1051,6 +1051,10 @@ def win32_window_id(os_window_id: int) -> int:
 def win32_descendants(pid: int) -> list[tuple[int, str]]:
     pass
 
+
+def win32_handle_owned_by_current_user(handle: int) -> bool:
+    pass
+
 def win32_set_notification_callback(callback: Callable[[int, str], None] | None) -> None:
     pass
 

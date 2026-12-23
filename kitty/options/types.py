@@ -1116,8 +1116,6 @@ if is_macos:
     defaults.map.append(KeyDefinition(trigger=SingleKey(mods=8, key=113), definition='quit'))
 
 if is_windows:
-    defaults.map.append(KeyDefinition(trigger=SingleKey(mods=4, key=99), options=KeyMapOptions(when_focus_on='', new_mode='', mode='', on_unknown='beep', on_action='keep', timeout=None, allow_fallback=(KeyFallbackType.shifted, KeyFallbackType.alternate)), definition='copy_or_interrupt'))
-    defaults.map.append(KeyDefinition(trigger=SingleKey(mods=4, key=118), options=KeyMapOptions(when_focus_on='', new_mode='', mode='', on_unknown='beep', on_action='keep', timeout=None, allow_fallback=(KeyFallbackType.shifted, KeyFallbackType.alternate)), definition='paste_from_clipboard'))
     defaults.map.append(KeyDefinition(trigger=SingleKey(mods=256, key=57375), definition='kitty_shell window'))
 
 defaults.mouse_map = [

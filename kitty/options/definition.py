@@ -4100,12 +4100,6 @@ map(
     'copy_or_noop --allow-fallback=shifted,ascii cmd+c copy_or_noop',
     only='macos',
 )
-map(
-    'Copy to clipboard or interrupt',
-    'copy_or_interrupt --allow-fallback=shifted,ascii ctrl+c copy_or_interrupt',
-    only='windows',
-    long_text='As in other terminals on Windows, :kbd:`Ctrl+C` copies if there is a selection.',
-)
 
 map(
     'Paste from clipboard',
@@ -4115,11 +4109,6 @@ map(
     'Paste from clipboard',
     'paste_from_clipboard --allow-fallback=shifted,ascii cmd+v paste_from_clipboard',
     only='macos',
-)
-map(
-    'Paste from clipboard',
-    'paste_from_clipboard --allow-fallback=shifted,ascii ctrl+v paste_from_clipboard',
-    only='windows',
 )
 
 map(

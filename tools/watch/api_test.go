@@ -46,6 +46,17 @@ func write_file(t *testing.T, path string, data string) {
 	}
 }
 
+func from_slash(paths []string) []string {
+	if paths == nil {
+		return nil
+	}
+	ans := make([]string, len(paths))
+	for i, p := range paths {
+		ans[i] = filepath.FromSlash(p)
+	}
+	return ans
+}
+
 func TestGetParentDirs(t *testing.T) {
 	type tc struct {
 		name   string
@@ -92,7 +103,9 @@ func TestGetParentDirs(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := get_parent_dirs(tc.input)
+			// the paths are in the separators of the OS
+			result := get_parent_dirs(from_slash(tc.input))
+			tc.expect = from_slash(tc.expect)
 			sort.Strings(result)
 			sort.Strings(tc.expect)
 			if tc.expect == nil {
@@ -165,7 +178,9 @@ func TestGetUniqueDirectories(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := get_unique_directories(tc.input)
+			// the paths are in the separators of the OS
+			result := get_unique_directories(from_slash(tc.input))
+			tc.expect = from_slash(tc.expect)
 			sort.Strings(result)
 			sort.Strings(tc.expect)
 			if diff := cmp.Diff(tc.expect, result); diff != "" {

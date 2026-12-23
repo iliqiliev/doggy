@@ -30,11 +30,13 @@ func TestDiffCollectWalk(t *testing.T) {
 	_ = os.WriteFile(j("f/g"), nil, 0o600)
 	_ = os.WriteFile(j("h space"), nil, 0o600)
 
-	expected_names := utils.NewSetWithItems("d", "e", "f/g", "h space")
+	// the names are paths in the separators of the OS
+	fg := filepath.FromSlash("f/g")
+	expected_names := utils.NewSetWithItems("d", "e", fg, "h space")
 	expected_pmap := map[string]string{
 		"d":       j("d"),
 		"e":       j("e"),
-		"f/g":     j("f/g"),
+		fg:        j("f/g"),
 		"h space": j("h space"),
 	}
 	names := utils.NewSet[string](16)

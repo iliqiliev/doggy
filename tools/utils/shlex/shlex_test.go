@@ -1,6 +1,7 @@
 package shlex
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -45,9 +46,18 @@ func TestSplit(t *testing.T) {
 		}
 	}
 
-	for _, x := range []string{
-		`abc\`, `\`, `'abc`, `'`, `"`, `asd\`,
-	} {
+	unterminated := []string{`'abc`, `'`, `"`}
+	if runtime.GOOS == "windows" {
+		// a backslash is an ordinary character, unless it escapes a double quote
+		for _, x := range []string{`abc\`, `\`, `asd\`} {
+			if got, err := Split(x); err != nil || len(got) != 1 || got[0] != x {
+				t.Fatalf("Split(%#v) -> %#v, %v", x, got, err)
+			}
+		}
+	} else {
+		unterminated = append(unterminated, `abc\`, `\`, `asd\`)
+	}
+	for _, x := range unterminated {
 		_, err := Split(x)
 		if err == nil {
 			t.Fatalf("Failed to get an error for: %#v", x)
@@ -67,7 +77,7 @@ func TestSplit(t *testing.T) {
 		}
 		return
 	}
-	for q, expected := range map[string][]Tok{
+	cases := map[string][]Tok{
 		`a""`:           {{0, "a"}},
 		`a""b`:          {{0, "ab"}},
 		`-1 "" 2`:       {{0, "-1"}, {3, ""}, {6, "2"}},
@@ -86,7 +96,17 @@ func TestSplit(t *testing.T) {
 		// survives the escape the way it does unescaped or single quoted.
 		"a\\�b":     {{0, "a�b"}},
 		"\"a\\�b\"": {{0, "a�b"}},
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		// a backslash is an ordinary character, unless it escapes a double quote
+		cases[`x "ab"y \m`] = []Tok{{0, `x`}, {2, `aby`}, {8, `\m`}}
+		cases[`\abc\ d`] = []Tok{{0, `\abc\`}, {6, `d`}}
+		cases["a\\\xffb"] = []Tok{{0, "a\\\xffb"}}
+		cases["a\\�b"] = []Tok{{0, "a\\�b"}}
+		cases["\"a\\�b\""] = []Tok{{0, "a\\�b"}}
+		cases[`"a\"b"`] = []Tok{{0, `a"b`}}
+	}
+	for q, expected := range cases {
 		if diff := cmp.Diff(expected, s(q)); diff != "" {
 			t.Fatalf("Failed for string: %#v\n%s", q, diff)
 		}

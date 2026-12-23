@@ -131,6 +131,15 @@ win32_pty_close_py(PyObject *self UNUSED, PyObject *args) {
 // }}}
 
 static PyObject *
+win32_memory_of_process_py(PyObject *self UNUSED, PyObject *pid_) {
+    const unsigned long pid = PyLong_AsUnsignedLong(pid_);
+    if (PyErr_Occurred()) return NULL;
+    size_t ans;
+    if (!win32_memory_of_process(pid, &ans)) return PyErr_Format(PyExc_OSError, "%s", win32_last_error_message());
+    return PyLong_FromSize_t(ans);
+}
+
+static PyObject *
 win32_descendants_py(PyObject *self UNUSED, PyObject *pid_) {
     const unsigned long pid = PyLong_AsUnsignedLong(pid_);
     if (PyErr_Occurred()) return NULL;
@@ -242,6 +251,8 @@ static PyMethodDef module_methods[] = {
     {"win32_descendants", (PyCFunction)win32_descendants_py, METH_O,
      "win32_descendants(pid) -> [(pid, name of the executable), ...]\n\n"
      "The processes started by the process with this pid and by those they started, parents before children."},
+    {"win32_memory_of_process", (PyCFunction)win32_memory_of_process_py, METH_O,
+     "win32_memory_of_process(pid) -> bytes of memory private to the process"},
     {"win32_reap_child", (PyCFunction)win32_reap_child_py, METH_NOARGS,
      "win32_reap_child() -> (pid, wait_status)\n\n"
      "As os.waitpid(-1, os.WNOHANG) for the children started by spawn_in_conpty(), only after the ChildMonitor has stopped,\n"

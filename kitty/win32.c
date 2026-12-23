@@ -15,6 +15,7 @@
 #include <mmsystem.h>
 #include <shellapi.h>
 #include <aclapi.h>
+#include <psapi.h>
 
 // Declared by stdlib.h only with _CRT_RAND_S, which is too late to define when
 // stdlib.h was already included, as it is by compat.h
@@ -82,6 +83,27 @@ win32_read_shared_memory(const char *name, size_t offset, size_t sz, size_t max_
     }
     UnmapViewOfFile(view);
     return ok;
+}
+
+static void set_error_message(const char *what, DWORD code);
+
+bool
+win32_memory_of_process(unsigned long pid, size_t *ans) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) {
+        set_error_message("OpenProcess() failed", GetLastError());
+        return false;
+    }
+    PROCESS_MEMORY_COUNTERS_EX pmc = {.cb = sizeof(pmc)};
+    const BOOL ok = K32GetProcessMemoryInfo(h, (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof(pmc));
+    const DWORD err = GetLastError();
+    CloseHandle(h);
+    if (!ok) {
+        set_error_message("GetProcessMemoryInfo() failed", err);
+        return false;
+    }
+    *ans = pmc.PrivateUsage;
+    return true;
 }
 
 bool

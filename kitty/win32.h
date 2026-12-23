@@ -110,6 +110,10 @@ bool win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t
 // the objects it creates, which for elevated administrators is the
 // Administrators group.
 bool win32_kernel_object_owned_by_current_user(void *handle);
+
+// The bytes of memory private to the process, as the private bytes of Task
+// Manager. Sets the error in win32_last_error_message() on failure.
+bool win32_memory_of_process(unsigned long pid, size_t *ans);
 // Notifications, shown as balloons of an icon in the notification area,
 // which Windows 10 and later show as toasts. Only one is shown at a time, a
 // new one replaces the previous one. Must be called on the main thread, whose

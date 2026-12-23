@@ -115,6 +115,14 @@ elif is_windows:
         return [q for q, name in win32_descendants(pid)]
 
     def memory_used_by_process_tree_rooted_at(pid: int, check_if_cgroup_root: bool = False) -> int:
+        from kitty.fast_data_types import win32_memory_of_process
+
+        with suppress(Exception):
+            total = win32_memory_of_process(pid)  # raises if pid doesn't exist
+            for p in children_of_process(pid):
+                with suppress(Exception):
+                    total += win32_memory_of_process(p)
+            return total
         return -1
 else:
 

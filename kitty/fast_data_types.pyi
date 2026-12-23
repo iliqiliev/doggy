@@ -1085,6 +1085,9 @@ def win32_pty_resize(pty_fd: int, cols: int, rows: int) -> None:
 def win32_pty_close(pty_fd: int) -> None:
     pass
 
+def win32_memory_of_process(pid: int) -> int:
+    pass
+
 def win32_reap_child() -> tuple[int, int]:
     pass
 

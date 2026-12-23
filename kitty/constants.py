@@ -33,6 +33,12 @@ website_base_url = 'https://sw.kovidgoyal.net/kitty/'
 # kitten is the kitten executable of this kitty, see kitten_exe(), as in Go
 default_pager_for_help = ('kitten', 'pager', '--quit-if-one-screen', '--dump-on-exit=full')
 kitty_run_data: dict[str, Any] = getattr(sys, 'kitty_run_data', {})
+if is_windows:
+    # The launcher gives paths with / as the separator, for the C runtime,
+    # programs that get them, such as through kitty_exe(), expect \
+    for _k in ('bundle_exe_dir', 'extensions_dir'):
+        if _v := kitty_run_data.get(_k):
+            kitty_run_data[_k] = os.path.normpath(_v)
 launched_by_launch_services = kitty_run_data.get('launched_by_launch_services', False)
 is_quick_access_terminal_app = kitty_run_data.get('is_quick_access_terminal_app', False)
 unserialize_launch_flag = 'kitty-unserialize-data='

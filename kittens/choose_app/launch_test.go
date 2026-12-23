@@ -189,7 +189,11 @@ func TestOpenTargets(t *testing.T) {
 func TestLaunchDetached(t *testing.T) {
 	tdir := t.TempDir()
 	out := filepath.Join(tdir, "out")
-	if err := launch_detached([]string{"sh", "-c", "echo $PWD $KT_TEST_VAR > out.tmp; mv out.tmp out"}, tdir, []string{"KT_TEST_VAR=val"}); err != nil {
+	argv := []string{"sh", "-c", "echo $PWD $KT_TEST_VAR > out.tmp; mv out.tmp out"}
+	if runtime.GOOS == "windows" {
+		argv = []string{os.Getenv("ComSpec"), "/c", "echo %CD% %KT_TEST_VAR%> out.tmp && move out.tmp out"}
+	}
+	if err := launch_detached(argv, tdir, []string{"KT_TEST_VAR=val"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := launch_detached([]string{filepath.Join(tdir, "nonexistent-program")}, tdir, nil); err == nil {

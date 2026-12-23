@@ -5,6 +5,7 @@ package choose_app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -220,8 +221,10 @@ func TestTerminalChoices(t *testing.T) {
 func TestCommandCompleter(t *testing.T) {
 	tdir := t.TempDir()
 	bin := filepath.Join(tdir, "bin")
-	write_test_file(t, filepath.Join(bin, "kt-test-viewer"), "")
-	if err := os.Chmod(filepath.Join(bin, "kt-test-viewer"), 0o755); err != nil {
+	// on Windows files are executable by their extension
+	viewer := "kt-test-viewer" + utils.IfElse(runtime.GOOS == "windows", ".exe", "")
+	write_test_file(t, filepath.Join(bin, viewer), "")
+	if err := os.Chmod(filepath.Join(bin, viewer), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write_test_file(t, filepath.Join(bin, "kt-test-notexec"), "")
@@ -237,10 +240,10 @@ func TestCommandCompleter(t *testing.T) {
 		}
 		return
 	}
-	if diff := cmp.Diff([]string{"Executables in PATH:kt-test-viewer"}, words("kt-test")); diff != "" {
+	if diff := cmp.Diff([]string{"Executables in PATH:" + viewer}, words("kt-test")); diff != "" {
 		t.Fatalf("Incorrect executable completions:\n%s", diff)
 	}
-	if diff := cmp.Diff([]string{"Executables in PATH:kt-test-viewer"}, words("terminal:kt-test")); diff != "" {
+	if diff := cmp.Diff([]string{"Executables in PATH:" + viewer}, words("terminal:kt-test")); diff != "" {
 		t.Fatalf("Incorrect executable completions with terminal prefix:\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{"Field codes:%f", "Field codes:%F"}, words("kt-test-viewer %")[:2]); diff != "" {

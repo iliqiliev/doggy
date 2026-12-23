@@ -4,6 +4,7 @@ package choose_app
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +12,9 @@ import (
 )
 
 func TestExpandStdinArgs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow names of files that end with spaces or contain tabs")
+	}
 	t.Chdir(t.TempDir())
 	for _, name := range []string{"report.txt", "report.txt ", " notes:2026 ", "notes:missing", " \t"} {
 		if err := os.WriteFile(name, nil, 0o600); err != nil {

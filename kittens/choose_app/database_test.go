@@ -5,6 +5,7 @@ package choose_app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -170,14 +171,19 @@ func TestDesktopEntryExec(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Chdir(cwd) }()
-	for q, expected := range map[string]Target{
+	cases := map[string]Target{
 		"a:b.txt":                  {Path: odd},
 		"rel.txt":                  {Path: filepath.Join(tdir, "rel.txt")},
 		"file:///x%20y/z":          {Path: "/x y/z"},
 		"file://localhost/x":       {Path: "/x"},
 		"https://example.com/a":    {URL: "https://example.com/a"},
 		"mailto:someone@somewhere": {URL: "mailto:someone@somewhere"},
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		// a path relative to the current directory of drive A
+		delete(cases, "a:b.txt")
+	}
+	for q, expected := range cases {
 		actual, err := NewTarget(q)
 		if err != nil {
 			t.Fatalf("Failed to create target for %#v with error: %s", q, err)

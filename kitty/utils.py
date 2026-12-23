@@ -1034,6 +1034,22 @@ def powershell_quote(text: str) -> str:
     return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r'\1\1', text) + "'"
 
 
+def cmd_quote(text: str) -> str:
+    # Quote text for cmd.exe, which has only double quotes, that file names
+    # cannot contain
+    if text and re.fullmatch(r'[\w@+=:,./\\-]+', text):
+        return text
+    return '"' + text + '"'
+
+
+def windows_path_with_forward_slashes(text: str) -> str:
+    # C:\x\y is C:/x/y and \\server\share\x is //server/share/x, which Windows
+    # accepts too. Other text, such as URLs and \\?\ paths, stays as it is.
+    if re.match(r'[A-Za-z]:\\|\\\\[^\\?.]', text):
+        return text.replace('\\', '/')
+    return text
+
+
 def parse_uri_list(text: str) -> Generator[str, None, None]:
     "Get paths from file:// URLs"
     from urllib.parse import unquote, urlparse

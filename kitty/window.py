@@ -1072,17 +1072,44 @@ class GlobalWatchers:
 global_watchers = GlobalWatchers()
 
 
-def shell_quote_function_for(window: Any) -> Callable[[str], str]:
-    # The function to quote text for the shell at the prompt of the window
+def windows_shell_kind(window: Any) -> str:
+    # The kind of shell in the foreground of the window on Windows: powershell,
+    # cmd or posix (bash, brush, zsh, fish, ...), which take Windows paths with
+    # / separators better, since \ is their escape character
     if is_windows and (child := getattr(window, 'child', None)) is not None:
         cmdline = child.foreground_cmdline
-        if cmdline and os.path.basename(cmdline[0]).lower().removesuffix('.exe') in ('powershell', 'pwsh'):
-            from .utils import powershell_quote
+        name = os.path.basename(cmdline[0]).lower().removesuffix('.exe') if cmdline else ''
+        if name in ('powershell', 'pwsh'):
+            return 'powershell'
+        if name == 'cmd':
+            return 'cmd'
+    return 'posix'
 
-            return powershell_quote
+
+def shell_quote_function_for(window: Any) -> Callable[[str], str]:
+    # The function to quote text for the shell at the prompt of the window
+    if is_windows:
+        match windows_shell_kind(window):
+            case 'powershell':
+                from .utils import powershell_quote
+
+                return powershell_quote
+            case 'cmd':
+                from .utils import cmd_quote
+
+                return cmd_quote
     import shlex
 
     return shlex.quote
+
+
+def shell_path_function_for(window: Any) -> Callable[[str], str]:
+    # The function to convert paths for the shell at the prompt of the window
+    if is_windows and windows_shell_kind(window) == 'posix':
+        from .utils import windows_path_with_forward_slashes
+
+        return windows_path_with_forward_slashes
+    return lambda x: x
 
 
 class Window:
@@ -3025,7 +3052,8 @@ class Window:
             quote = shell_quote_function_for(self)
             if is_uri_list:
                 urls = text.splitlines(keepends=False)
-                text = ' '.join(map(quote, urls))
+                to_path = shell_path_function_for(self)
+                text = ' '.join(quote(to_path(u)) for u in urls)
             else:
                 prefixes = '|'.join(map(re.escape, opts.url_prefixes))
                 m = re.match(f'({prefixes}):(.+)', text)

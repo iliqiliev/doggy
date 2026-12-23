@@ -430,6 +430,19 @@ class TestDataTypes(BaseTest):
         lb2 = self.line_comparison_rewrap(lb, '123', '  a', 'bcd', 'e')
         self.assertContinued(lb2, False, True, True, True)
 
+    def test_shell_quoting_of_windows_paths(self):
+        from kitty.utils import cmd_quote, powershell_quote, windows_path_with_forward_slashes
+
+        p = windows_path_with_forward_slashes
+        self.ae(p('C:\\Users\\a b\\x.txt'), 'C:/Users/a b/x.txt')
+        self.ae(p('\\\\server\\share\\x'), '//server/share/x')
+        for x in ('\\\\?\\C:\\x', '\\\\.\\pipe\\x', 'https://a\\b', '/x/y', 'rel\\x'):
+            self.ae(p(x), x)
+        self.ae(cmd_quote('C:\\x\\y.txt'), 'C:\\x\\y.txt')
+        self.ae(cmd_quote('C:\\a b&c\\y.txt'), '"C:\\a b&c\\y.txt"')
+        self.ae(powershell_quote('C:\\x\\y.txt'), 'C:\\x\\y.txt')
+        self.ae(powershell_quote("C:\\it's"), "'C:\\it''s'")
+
     def test_utils(self):
         def w(x):
             return wcwidth(ord(x))

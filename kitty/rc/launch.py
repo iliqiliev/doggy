@@ -2,7 +2,6 @@
 # License: GPLv3 Copyright: 2020, Kovid Goyal <kovid at kovidgoyal.net>
 
 
-import os
 from typing import TYPE_CHECKING
 
 from kitty.cli_stub import LaunchCLIOptions
@@ -215,15 +214,12 @@ instead of the active tab
 
         def on_child_death(exit_status: int, exc: Exception | None) -> None:
             nonlocal exit_code
-            code = os.waitstatus_to_exitcode(exit_status)
+            from kitty.utils import name_of_signal, waitstatus_to_exitcode
+
+            code = waitstatus_to_exitcode(exit_status)
             exit_code = str(code)
             if code < 0:
-                try:
-                    from signal import Signals
-
-                    exit_code = Signals(-code).name
-                except ValueError:
-                    pass
+                exit_code = name_of_signal(-code) or exit_code
             # A held program reports its exit after all its output, otherwise
             # the output is captured when the window is closed
             if opts.hold and capture != 'none' and w is not None:

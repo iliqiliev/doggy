@@ -1030,7 +1030,7 @@ def powershell_quote(text: str) -> str:
     # kinds of single quotes are escaped by doubling them
     if text and re.fullmatch(r'[\w@%+=:,./\\-]+', text):
         return text
-    return "'" + re.sub('([\'\u2018\u2019\u201a\u201b])', r'\1\1', text) + "'"
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r'\1\1', text) + "'"
 
 
 def parse_uri_list(text: str) -> Generator[str, None, None]:
@@ -1194,6 +1194,52 @@ def path_from_osc7_url(url: str | bytes) -> str:
         ans = ans[1:]  # /C:/path is C:/path and /\\server\share is \\server\share
     # We cannot allow NUL in ans as it breaks storing the path in session files
     return ans.replace('\0', '')
+
+
+# The POSIX signals with the same number on Linux, macOS and the BSDs, to name
+# the signals in the POSIX wait statuses kitty decodes on Windows
+POSIX_SIGNAL_NAMES = {
+    1: 'SIGHUP',
+    2: 'SIGINT',
+    3: 'SIGQUIT',
+    4: 'SIGILL',
+    5: 'SIGTRAP',
+    6: 'SIGABRT',
+    8: 'SIGFPE',
+    9: 'SIGKILL',
+    11: 'SIGSEGV',
+    13: 'SIGPIPE',
+    14: 'SIGALRM',
+    15: 'SIGTERM',
+}
+
+
+def waitstatus_to_exitcode(status: int) -> int:
+    """
+    As os.waitstatus_to_exitcode(), also on Windows, where kitty gets POSIX
+    wait statuses too: of its children, see win32_reap_child(), and from
+    programs that report them with OSC 7501, such as those run over SSH.
+    """
+    if not is_windows:
+        return os.waitstatus_to_exitcode(status)
+    sig = status & 0x7F
+    if sig == 0:
+        return (status >> 8) & 0xFF
+    if sig == 0x7F:
+        raise ValueError(f'invalid wait status: {status!r}')
+    return -sig
+
+
+def name_of_signal(num: int) -> str | None:
+    "The name of the signal of a wait status, as decoded by waitstatus_to_exitcode()"
+    if is_windows:
+        return POSIX_SIGNAL_NAMES.get(num)
+    from signal import Signals
+
+    try:
+        return Signals(num).name
+    except ValueError:
+        return None
 
 
 def is_pid_alive(pid: int) -> bool:
@@ -1519,7 +1565,6 @@ else:
     def try_lock_fd(fd: int, shared: bool = False) -> None:
         "Lock fd without waiting, raising BlockingIOError if it is locked"
         fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-
 
 
 def lock_file(f: IO[bytes] | IO[str]) -> None:

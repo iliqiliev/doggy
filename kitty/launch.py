@@ -41,7 +41,7 @@ from .types import (
     parse_float_spec,
     run_once,
 )
-from .utils import get_editor, log_error, resolve_custom_file, which
+from .utils import get_editor, log_error, resolve_custom_file, waitstatus_to_exitcode, which
 from .window import CwdRequest, CwdRequestType, Watchers, Window
 from .window_list import WindowGroup
 
@@ -1842,7 +1842,7 @@ def remote_edit(msg: str, window: Window) -> None:
         w.actions_on_close.append(c.on_edit_window_close)
 
         def on_editor_death(wait_status: int, err: Exception | None) -> None:
-            c.editor_exit_code = os.waitstatus_to_exitcode(wait_status) if err is None else 1
+            c.editor_exit_code = waitstatus_to_exitcode(wait_status) if err is None else 1
             c.check_status()
 
         try:

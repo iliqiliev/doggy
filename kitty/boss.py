@@ -216,6 +216,7 @@ from .utils import (
     shlex_split,
     startup_notification_handler,
     timed_debug_print,
+    waitstatus_to_exitcode,
     which,
 )
 from .window import CommandOutput, CwdRequest, Window, global_watchers
@@ -534,7 +535,7 @@ class FirstWindowExitCode:
 
 def exit_code_of_wait_status(wait_status: int) -> int:
     # 128 + the signal number for programs killed by a signal, as in the shell
-    code = os.waitstatus_to_exitcode(wait_status)
+    code = waitstatus_to_exitcode(wait_status)
     return 128 - code if code < 0 else code
 
 
@@ -1459,7 +1460,7 @@ class Boss:
             child_died, exit_status = True, window.child.wait_status
         del self.window_id_map[window_id]
         window.child_died, window.child_exit_status = child_died, exit_status
-        window.child_exit_code = os.waitstatus_to_exitcode(exit_status)
+        window.child_exit_code = waitstatus_to_exitcode(exit_status)
         with self.suppress_focus_change_events():
             for close_action in (*window.reporting_actions_on_close, *window.actions_on_close):
                 try:

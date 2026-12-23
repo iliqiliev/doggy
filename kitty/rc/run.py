@@ -83,7 +83,6 @@ The executed program will have privileges to run remote control commands in kitt
         return ret
 
     def response_from_kitty(self, boss: Boss, window: Window | None, payload_get: PayloadGetType) -> ResponseType:
-        import os
         import tempfile
 
         data = payload_get('data')
@@ -107,7 +106,9 @@ The executed program will have privileges to run remote control commands in kitt
                 if err:
                     responder.send_error(f'Failed to run: {cmdline} with err: {err}')
                 else:
-                    exit_code = os.waitstatus_to_exitcode(exit_status)
+                    from kitty.utils import waitstatus_to_exitcode
+
+                    exit_code = waitstatus_to_exitcode(exit_status)
                     stdout.seek(0)
                     stderr.seek(0)
                     responder.send_data(

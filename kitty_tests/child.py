@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from kitty.child import Child, KittyWrapper, children_of_process, cmdline_of_pid, cwd_of_process, memory_used_by_process_tree_rooted_at
-from kitty.constants import is_macos, kitten_exe, kitty_exe
+from kitty.constants import is_macos, is_windows, kitten_exe, kitty_exe
 
 from .base import BaseTest
 
@@ -165,6 +165,21 @@ time.sleep(300)
                 os.kill(c, 15)
             except ProcessLookupError:
                 pass
+        if is_windows:
+            # Processes are ended asynchronously there, and keep their current
+            # directories in use until their handles are signaled
+            import _winapi
+
+            SYNCHRONIZE = 0x100000
+            for c in children:
+                try:
+                    h = _winapi.OpenProcess(SYNCHRONIZE, False, c)
+                except OSError:
+                    continue
+                try:
+                    _winapi.WaitForSingleObject(h, 5000)
+                finally:
+                    _winapi.CloseHandle(h)
 
     def _child_for(self, pid: int, *wrappers: KittyWrapper) -> Child:
         c = Child(['unused'], '/')
@@ -255,7 +270,7 @@ time.sleep(300)
                 self._terminate_tree(p)
 
     def test_descendants_from_threads(self):
-        if is_macos:
+        if is_macos or is_windows:
             self.skipTest('Per thread children lists are Linux only')
         from kitty import child
 

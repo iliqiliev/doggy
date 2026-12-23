@@ -3924,6 +3924,21 @@ x11_window_id(PyObject UNUSED *self, PyObject *os_wid) {
 }
 
 static PyObject *
+win32_window_id(PyObject UNUSED *self, PyObject *os_wid) {
+    OSWindow *w = os_window_for_id(PyLong_AsUnsignedLongLong(os_wid));
+    if (!w) {
+        PyErr_SetString(PyExc_ValueError, "No OSWindow with the specified id found");
+        return NULL;
+    }
+    if (!glfwGetWin32Window) {
+        PyErr_SetString(PyExc_RuntimeError, "Failed to load glfwGetWin32Window");
+        return NULL;
+    }
+    // The HWND, which fits in 32 bits, as other processes can use it
+    return PyLong_FromUnsignedLongLong((uintptr_t)glfwGetWin32Window(w->handle));
+}
+
+static PyObject *
 cocoa_window_id(PyObject UNUSED *self, PyObject *os_wid) {
     OSWindow *w = os_window_for_id(PyLong_AsUnsignedLongLong(os_wid));
     if (!w) {
@@ -4719,6 +4734,7 @@ static PyMethodDef module_methods[] = {
     {"cocoa_clear_global_shortcuts", (PyCFunction)py_clear_global_shortcuts, METH_NOARGS, ""},
 #endif
     METHODB(cocoa_window_id, METH_O),
+    METHODB(win32_window_id, METH_O),
     METHODB(cocoa_hide_app, METH_NOARGS),
     METHODB(cocoa_hide_other_apps, METH_NOARGS),
     METHODB(cocoa_minimize_os_window, METH_VARARGS),

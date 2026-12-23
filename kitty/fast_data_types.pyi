@@ -1045,6 +1045,9 @@ def x11_window_id(os_window_id: int) -> int:
 def cocoa_window_id(os_window_id: int) -> int:
     pass
 
+def win32_window_id(os_window_id: int) -> int:
+    pass
+
 def swap_tabs(os_window_id: int, a: int, b: int) -> None: ...
 def reorder_tabs(os_window_id: int, *tab_ids: int) -> None: ...
 def set_active_tab(os_window_id: int, a: int) -> None:

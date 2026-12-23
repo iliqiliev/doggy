@@ -114,6 +114,12 @@ def kitty_ansi_sanitizer_pat() -> 're.Pattern[str]':
 
 
 def platform_window_id(os_window_id: int) -> int | None:
+    if is_windows:
+        from .fast_data_types import win32_window_id
+
+        with suppress(Exception):
+            return win32_window_id(os_window_id)
+        return None
     if is_macos:
         from .fast_data_types import cocoa_window_id
 

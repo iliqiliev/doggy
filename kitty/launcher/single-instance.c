@@ -5,6 +5,22 @@
  * Distributed under terms of the GPL3 license.
  */
 
+#ifdef _WIN32
+// The instances talk over UNIX sockets, see the talk thread in
+// child-monitor.c, which is not yet available on Windows
+#include "launcher.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+void
+single_instance_main(int argc, char *argv[], const CLIOptions *opts) {
+    (void)argv;
+    (void)opts;
+    if (argc == -1) return;
+    fprintf(stderr, "--single-instance is not yet supported on Windows\n");
+    exit(1);
+}
+#else
 // We rely on data-types.h including Python.h which defines _DARWIN_C_SOURCE
 // which we need for _CS_DARWIN_USER_CACHE_DIR
 #include "../data-types.h"
@@ -442,3 +458,4 @@ single_instance_main(int argc, char *argv[], const CLIOptions *opts) {
         } else fail_on_errno("Failed to bind single instance socket");
     } else set_single_instance_socket(s);
 }
+#endif // _WIN32

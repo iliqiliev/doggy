@@ -9,6 +9,15 @@
 #include <Python.h>
 
 #include <libgen.h>
+#ifdef _WIN32
+#include <io.h>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define realpath(src, dest) _fullpath(dest, src, 0)
+#define DEV_NULL "NUL"
+#else
+#define DEV_NULL "/dev/null"
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <sys/syslimits.h>
@@ -38,7 +47,7 @@ cleanup_free(void *p) {
 
 static bool being_tested = false;
 
-#ifndef __FreeBSD__
+#if !defined(__FreeBSD__) && !defined(_WIN32)
 static bool
 safe_realpath(const char *src, char *buf, size_t buf_sz) {
     RAII_ALLOC(char, ans, realpath(src, NULL));
@@ -243,6 +252,19 @@ read_exe_path(char *exe, size_t buf_sz) {
     }
     return true;
 }
+#elif defined(_WIN32)
+static bool
+read_exe_path(char *exe, size_t buf_sz) {
+    wchar_t buf[PATH_MAX + 1];
+    DWORD n = GetModuleFileNameW(NULL, buf, PATH_MAX + 1);
+    if (!n || n > PATH_MAX || !WideCharToMultiByte(CP_UTF8, 0, buf, -1, exe, (int)buf_sz, NULL, NULL)) {
+        fprintf(stderr, "Failed to get the path of the executable\n");
+        return false;
+    }
+    // The paths of the C runtime use the separators in the path given to them, so use / as in POSIX code
+    for (char *p = exe; *p; p++) if (*p == '\\') *p = '/';
+    return true;
+}
 #elif defined(__FreeBSD__)
 #include <sys/param.h>
 #include <sys/sysctl.h>
@@ -322,7 +344,7 @@ static bool
 reopen_to_null(const char *mode, FILE *stream) {
     errno = 0;
     while (true) {
-        if (freopen("/dev/null", mode, stream) != NULL) return true;
+        if (freopen(DEV_NULL, mode, stream) != NULL) return true;
         if (errno == EINTR) continue;
         perror("Failed to re-open STDIO handle to /dev/null");
         return false;
@@ -476,6 +498,11 @@ handle_fast_commandline(CLISpec *cli_spec, const char *instance_group_prefix, in
             output_argv("detach_exec_argv", full_argc, full_argv);
             exit(0);
         } else {
+#ifdef _WIN32
+            // TODO: re-run kitty as a detached process
+            fprintf(stderr, "--detach is not yet supported on Windows\n");
+            exit(1);
+#else
             int fds[2] = {0};
             if (pipe(fds) == -1) {
                 perror("failed to create a pipe");
@@ -527,6 +554,7 @@ handle_fast_commandline(CLISpec *cli_spec, const char *instance_group_prefix, in
             fprintf(stderr, "Failed to execv() for --detach with exe_path: %s\n", exe_path);
             exit(1);
 #endif
+#endif // _WIN32
         }
     }
     unsetenv("KITTY_SI_DATA");

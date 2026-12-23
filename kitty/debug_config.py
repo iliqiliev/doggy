@@ -5,7 +5,6 @@ import os
 import re
 import socket
 import sys
-import termios
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
@@ -197,7 +196,9 @@ class IssueData:
         self.l = self.tty_name
         self.baud_rate = 0
         if sys.stdin.isatty():
-            with suppress(OSError):
+            with suppress(OSError, ImportError):
+                import termios
+
                 self.baud_rate = termios.tcgetattr(sys.stdin.fileno())[5]
         self.b = str(self.baud_rate)
         try:

@@ -68,6 +68,10 @@ else:
     extensions_dir = os.path.join(kitty_base_dir, 'kitty')
 
 
+# The file name extension of executables
+exe_ext = '.exe' if is_windows else ''
+
+
 @run_once
 def kitty_exe() -> str:
     rpath = kitty_run_data.get('bundle_exe_dir')
@@ -77,23 +81,29 @@ def kitty_exe() -> str:
         for candidate in filter(None, items):
             if candidate not in seen:
                 seen.add(candidate)
-                if os.access(os.path.join(candidate, 'kitty'), os.X_OK):
+                if os.access(os.path.join(candidate, 'kitty' + exe_ext), os.X_OK):
                     rpath = candidate
                     break
         else:
             raise RuntimeError('kitty binary not found')
-    return os.path.join(rpath, 'kitty')
+    return os.path.join(rpath, 'kitty' + exe_ext)
 
 
 @run_once
 def kitten_exe() -> str:
-    return os.path.join(os.path.dirname(kitty_exe()), 'kitten')
+    return os.path.join(os.path.dirname(kitty_exe()), 'kitten' + exe_ext)
+
+
+@run_once
+def kitten_available() -> bool:
+    # TODO: kitten is not yet built for Windows, until it is, the features that need it are not available there
+    return not is_windows or os.path.exists(kitten_exe())
 
 
 @run_once
 def kitty_slangc_exe() -> str:
     "The kitty-slangc helper, which runs the shader-slang compiler, see kitty/shaders/slangc.py"
-    name = 'kitty-slangc.exe' if is_windows else 'kitty-slangc'
+    name = 'kitty-slangc' + exe_ext
     candidates = []
     if exe_dir := kitty_run_data.get('bundle_exe_dir'):
         candidates.append(os.path.join(exe_dir, name))  # macOS and running from source
@@ -289,7 +299,7 @@ def detect_if_wayland_ok() -> bool:
 
 
 def is_wayland(opts: Optional['Options'] = None) -> bool:
-    if is_macos:
+    if is_macos or is_windows:
         return False
     if opts is None:
         return bool(getattr(is_wayland, 'ans'))

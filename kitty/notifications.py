@@ -18,6 +18,7 @@ from .constants import (
     config_dir,
     config_dir_files_ignored,
     is_macos,
+    is_windows,
     logo_png_file,
     standard_icon_names,
     standard_sound_names,
@@ -905,6 +906,30 @@ class FreeDesktopIntegration(DesktopIntegration):
         return desktop_notification_id
 
 
+class WindowsIntegration(DesktopIntegration):
+    # TODO: show notifications as Windows toast notifications, until then they are dropped
+    supports_close_events = False
+    supports_buttons = False
+    supports_sound = False
+    supports_timeout_natively = False
+    supports_app_icon = False
+
+    def initialize(self) -> None:
+        self.last_id = 0
+
+    def query_live_notifications(self, channel_id: int, identifier: str) -> None:
+        pass
+
+    def close_notification(self, desktop_notification_id: int) -> bool:
+        return False
+
+    def notify(self, nc: NotificationCommand, existing_desktop_notification_id: int | None) -> int:
+        if debug_desktop_integration:
+            log_error(f'Desktop notifications are not supported on Windows, dropping: {nc.title!r}')
+        self.last_id += 1
+        return self.last_id
+
+
 class UIState(NamedTuple):
     has_keyboard_focus: bool
     is_visible: bool
@@ -973,7 +998,9 @@ class NotificationManager:
         global debug_desktop_integration
         debug_desktop_integration = debug
         if desktop_integration is None:
-            self.desktop_integration = MacOSIntegration(self) if is_macos else FreeDesktopIntegration(self)
+            self.desktop_integration = (
+                MacOSIntegration(self) if is_macos else WindowsIntegration(self) if is_windows else FreeDesktopIntegration(self)
+            )
         else:
             self.desktop_integration = desktop_integration
         self.channel = channel

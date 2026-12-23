@@ -1296,6 +1296,9 @@ def timed_debug_print(*a: Any, sep: str = ' ', end: str = '\n') -> None:
     _timed_debug_print(sep.join(map(str, a)) + end)
 
 
+# Open files so that they are not inherited by child processes
+O_CLOEXEC: int = getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOINHERIT', 0)
+
 if is_windows:
     import msvcrt
 
@@ -1330,6 +1333,20 @@ if is_windows:
         _windows_lock(fd, False)
 
     _flock_fd = _lock_fd
+
+    def try_lock_fd(fd: int, shared: bool = False) -> None:
+        "Lock fd without waiting, raising BlockingIOError if it is locked. There are no shared locks on Windows."
+        import errno
+
+        pos = os.lseek(fd, 0, os.SEEK_CUR)
+        try:
+            os.lseek(fd, _LOCK_OFFSET, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            except OSError as e:
+                raise BlockingIOError(errno.EAGAIN, 'The file is locked') from e
+        finally:
+            os.lseek(fd, pos, os.SEEK_SET)
 else:
     import fcntl
 
@@ -1341,6 +1358,11 @@ else:
 
     def _flock_fd(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def try_lock_fd(fd: int, shared: bool = False) -> None:
+        "Lock fd without waiting, raising BlockingIOError if it is locked"
+        fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+
 
 
 def lock_file(f: IO[bytes] | IO[str]) -> None:
@@ -1365,7 +1387,7 @@ def lock_with_file(path: str) -> Generator[None, None, None]:
     file descriptor is closed, including on abnormal process exit, so stale lock
     files are harmless.
     """
-    fd = os.open(path, os.O_CREAT | os.O_WRONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOINHERIT', 0), 0o600)
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY | O_CLOEXEC, 0o600)
     try:
         _flock_fd(fd)
         yield

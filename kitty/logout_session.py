@@ -22,7 +22,6 @@
 # that is still running, for example because the logout was cancelled, is never claimed. The kernel releases the lock when the
 # instance dies, however it dies.
 
-import fcntl
 import json
 import os
 import re
@@ -37,7 +36,7 @@ from .constants import cache_dir, clear_handled_signals, is_macos, kitty_exe
 from .fast_data_types import AES256GCMDecrypt, AES256GCMEncrypt, Screen, Secret, application_logout_requested_at, get_options, monotonic, random_secret
 from .options.types import Options
 from .typing_compat import BossType
-from .utils import is_pid_alive, kitty_ansi_sanitizer_pat, lock_with_file, log_error, run_once
+from .utils import O_CLOEXEC, is_pid_alive, kitty_ansi_sanitizer_pat, lock_with_file, log_error, run_once, try_lock_fd
 
 if TYPE_CHECKING:
     from .session import Session
@@ -264,9 +263,9 @@ def lock_snapshot_for_saver(path: str) -> None:
     # Must be called with the lock held, by the kitty instance that saved the snapshot. Raises OSError if the lock cannot be taken.
     global saver_lock
     release_saver_lock()
-    fd = os.open(os.path.join(path, SAVER_LOCK_FILE), os.O_CREAT | os.O_WRONLY | os.O_CLOEXEC, 0o600)
+    fd = os.open(os.path.join(path, SAVER_LOCK_FILE), os.O_CREAT | os.O_WRONLY | O_CLOEXEC, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try_lock_fd(fd)
     except OSError:
         os.close(fd)
         raise
@@ -283,11 +282,11 @@ def release_saver_lock(path: str = '') -> None:
 
 def is_saver_running(path: str) -> bool:
     try:
-        fd = os.open(os.path.join(path, SAVER_LOCK_FILE), os.O_RDONLY | os.O_CLOEXEC)
+        fd = os.open(os.path.join(path, SAVER_LOCK_FILE), os.O_RDONLY | O_CLOEXEC)
     except FileNotFoundError:
         return False
     try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        try_lock_fd(fd, shared=True)
     except BlockingIOError:
         return True
     finally:
@@ -312,7 +311,7 @@ def remove_path(path: str) -> None:
 
 
 def write_private_file(path: str, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_CLOEXEC, 0o600)
     with open(fd, 'wb') as f:
         f.write(data)
 

@@ -753,6 +753,12 @@ glfwGetWin32Window(GLFWwindow *handle) {
     _GLFW_REQUIRE_INIT_OR_RETURN(NULL);
     return ((_GLFWwindow *)handle)->win32.handle;
 }
+
+// Panels, such as the quick access terminal, are not yet supported on Windows
+GLFWAPI bool
+glfwIsLayerShellSupported(void) {
+    return false;
+}
 // }}}
 
 // Window properties {{{

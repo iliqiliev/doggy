@@ -127,6 +127,17 @@ $(OUT)/kitty/fast_data_types.pyd: $(KITTY_OBJECTS)
 
 fast_data_types: $(OUT)/kitty/fast_data_types.pyd
 
+# The launcher, which runs kitty's Python code from ../lib/kitty, the layout of
+# kitty's Linux packages. Python finds its standard library in ../lib/python3.x
+# from the location of the executable.
+LAUNCHER_SOURCES = $(addprefix ../kitty/launcher/,main.c single-instance.c cmdline.c)
+$(OUT)/kitty.exe: $(LAUNCHER_SOURCES) $(wildcard ../kitty/launcher/*.h) $(OUT)/obj/compat.o $(OUT)/utf8.res.o $(GENERATED) Makefile
+	$(CC) $(KITTY_CFLAGS) -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
+		-DKITTY_VERSION='"$(subst $(space),.,$(KITTY_VERSION))"' -DKITTY_LIB_PATH='"../lib/kitty"' \
+		-o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/utf8.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt
+
+launcher: $(OUT)/kitty.exe
+
 # kitty-slangc, which compiles kitty's shaders, with the DLLs of shader-slang
 # from python3 windows/fetch-deps.py slang next to it. The slang API is COM
 # style, so it can be used from the MSVC built DLLs, loaded at runtime.
@@ -143,4 +154,4 @@ slangc: $(SLANGC_DIR)/kitty-slangc.exe
 clean:
 	rm -f $(OUT)/*.exe $(KITTY_OBJECTS) $(OUT)/kitty/fast_data_types.pyd $(SLANGC_DIR)/kitty-slangc.exe $(OUT)/kitty/glfw-win32.dll $(OUT)/kitty/opengl.dll
 
-.PHONY: all probe window-test fast_data_types slangc modules clean
+.PHONY: all probe window-test fast_data_types slangc modules launcher clean

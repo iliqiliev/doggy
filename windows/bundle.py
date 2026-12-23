@@ -1,0 +1,132 @@
+#!/usr/bin/env python
+# License: GPLv3
+
+# Puts kitty for Windows together in build/windows/bundle/kitty, from what make
+# built in build/windows and the libraries fetch-deps.py put in
+# build/windows/sysroot, in the layout of kitty's Linux packages:
+#
+#   bin/kitty.exe            the launcher, with the DLLs it and the modules need
+#   bin/kitty-slangc.exe     the shader compiler, with the DLLs of shader-slang
+#   lib/python3.x/           the standard library of Python
+#   lib/kitty/               kitty's Python code, modules, ConPTY, Mesa and shaders
+#   etc/fonts/               the configuration of fontconfig, found from its DLL
+#
+# Then compiles the shaders by running kitty.exe in Wine, unless --skip-shaders
+# is given, and zips the bundle into build/windows/kitty.zip. Run it after
+# make -C windows fast_data_types modules launcher slangc
+
+import glob
+import os
+import runpy
+import shutil
+import subprocess
+import sys
+import zipfile
+
+src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+build = os.path.join(src, 'build', 'windows')
+sysroot = os.path.join(build, 'sysroot')
+dest = os.path.join(build, 'bundle', 'kitty')
+pe_imports = runpy.run_path(os.path.join(src, 'windows', 'fetch-deps.py'), run_name='bundle')['pe_imports']
+# The version of Python in the sysroot
+PYVER = os.path.basename(glob.glob(os.path.join(sysroot, 'lib', 'python3.*'))[0])[len('python'):]
+# The parts of the standard library kitty does not need
+STDLIB_SKIP = {'test', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'lib2to3', '__pycache__', 'site-packages', 'config-' + PYVER}
+SLANG_DLLS = 'slang-compiler.dll', 'slang-glslang.dll', 'slang-glsl-module.dll'
+
+
+def copy_dll_dependencies(binaries: list[str], bindir: str) -> int:
+    # Copies the DLLs from the sysroot that the binaries need, and the DLLs those need,
+    # the others are from Windows
+    available = {x.lower(): os.path.join(sysroot, 'bin', x) for x in os.listdir(os.path.join(sysroot, 'bin')) if x.lower().endswith('.dll')}
+    needed: set[str] = set()
+    queue = [y for x in binaries for y in pe_imports(x)]
+    while queue:
+        name = queue.pop().lower()
+        if name in available and name not in needed:
+            needed.add(name)
+            queue.extend(pe_imports(available[name]))
+    for name in needed:
+        shutil.copy2(available[name], bindir)
+    return len(needed)
+
+
+def kitty_ignore(parent: str, entries: list[str]) -> list[str]:
+    # The files of kitty's Python code, as in package() of setup.py
+    allowed = {'py', 'pyi', 'slang', 'pipeline', 'glsl'}
+    return [x for x in entries if x == '__pycache__' or ('.' in x and x.rpartition('.')[2] not in allowed) or x in ('launcher', 'kitty-slangc')]
+
+
+def main() -> None:
+    skip_shaders = '--skip-shaders' in sys.argv
+    shutil.rmtree(dest, ignore_errors=True)
+    bindir, libdir = os.path.join(dest, 'bin'), os.path.join(dest, 'lib', 'kitty')
+    os.makedirs(bindir)
+    # kitty's Python code and its data
+    shutil.copytree(os.path.join(src, 'kitty'), os.path.join(libdir, 'kitty'), ignore=kitty_ignore)
+    shutil.copytree(os.path.join(src, 'kittens'), os.path.join(libdir, 'kittens'), ignore=kitty_ignore)
+    shutil.copytree(os.path.join(src, 'shell-integration'), os.path.join(libdir, 'shell-integration'))
+    if os.path.isdir(os.path.join(src, 'fonts')):
+        shutil.copytree(os.path.join(src, 'fonts'), os.path.join(libdir, 'fonts'))
+    shutil.copy2(os.path.join(src, '__main__.py'), libdir)
+    os.makedirs(os.path.join(libdir, 'logo'))
+    for x in ('kitty-128.png', 'kitty.png', 'beam-cursor.png', 'beam-cursor@2x.png'):
+        shutil.copy2(os.path.join(src, 'logo', x), os.path.join(libdir, 'logo'))
+    os.makedirs(os.path.join(libdir, 'terminfo'))
+    for x in ('kitty.terminfo', 'kitty.termcap'):
+        shutil.copy2(os.path.join(src, 'terminfo', x), os.path.join(libdir, 'terminfo'))
+    # The modules, and what they load from next to themselves
+    modules = [os.path.join(build, 'kitty', x) for x in ('fast_data_types.pyd', 'glfw-win32.dll', 'opengl.dll')]
+    for x in modules:
+        shutil.copy2(x, os.path.join(libdir, 'kitty'))
+    shutil.copytree(os.path.join(build, 'conpty'), os.path.join(libdir, 'kitty', 'conpty'))
+    if os.path.isdir(os.path.join(build, 'mesa')):
+        shutil.copytree(os.path.join(build, 'mesa'), os.path.join(libdir, 'kitty', 'mesa'))
+    # Executables
+    exes = [os.path.join(build, 'kitty.exe'), os.path.join(build, 'kitty', 'launcher', 'kitty-slangc.exe')]
+    for x in exes:
+        shutil.copy2(x, bindir)
+    for x in SLANG_DLLS:
+        shutil.copy2(os.path.join(build, 'slang', x), bindir)
+    # Python
+    pydir = os.path.join(sysroot, 'lib', f'python{PYVER}')
+    shutil.copytree(pydir, os.path.join(dest, 'lib', f'python{PYVER}'), ignore=lambda parent, entries: [x for x in entries if x in STDLIB_SKIP])
+    os.makedirs(os.path.join(dest, 'lib', f'python{PYVER}', 'site-packages'))
+    extensions = glob.glob(os.path.join(pydir, 'lib-dynload', '*.pyd'))
+    num = copy_dll_dependencies(modules + exes + extensions, bindir)
+    # fontconfig
+    shutil.copytree(os.path.join(sysroot, 'etc', 'fonts'), os.path.join(dest, 'etc', 'fonts'))
+    print(f'Put kitty, with {num} DLLs, into {dest}')
+    if not skip_shaders:
+        compile_shaders(libdir)
+    zip_bundle()
+
+
+def compile_shaders(libdir: str) -> None:
+    # The shaders are the same on every platform, but kitty-slangc is the Windows build, so run it in Wine
+    from setup import gpu_driver_shader_targets  # type: ignore
+
+    # OpenGL is the only GPU driver on Windows so far
+    targets = ','.join(gpu_driver_shader_targets('opengl'))
+    env = dict(os.environ, WINEDEBUG='-all')
+    # Run from the source tree, as it uses setup.py, the intermediate files are kept between runs
+    script = os.path.join('kitty', 'shaders', 'slang.py')
+    cmd = ['wine', os.path.join(dest, 'bin', 'kitty.exe'), '+launch', script, f'--targets={targets}', os.path.join(build, 'shaders'), os.path.join(libdir, 'shaders')]
+    subprocess.check_call(cmd, cwd=src, env=env)
+
+
+def zip_bundle() -> None:
+    path = os.path.join(build, 'kitty.zip')
+    with zipfile.ZipFile(path + '.part', 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for root, dirs, files in os.walk(dest):
+            dirs.sort()
+            for f in sorted(files):
+                q = os.path.join(root, f)
+                zf.write(q, os.path.relpath(q, os.path.dirname(dest)))
+    os.replace(path + '.part', path)
+    print(f'Zipped it into {path}, {os.path.getsize(path) / 1e6:.0f} MB')
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, src)
+    main()

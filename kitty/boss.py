@@ -63,6 +63,8 @@ from .constants import (
     handled_signals,
     is_macos,
     is_wayland,
+    is_windows,
+    kitten_available,
     kitten_exe,
     kitty_exe,
     logo_png_file,
@@ -258,10 +260,32 @@ class OSWindowDict(TypedDict):
 class Atexit:
     def __init__(self) -> None:
         self.worker: subprocess.Popen[bytes] | None = None
+        self.in_process: list[str] | None = None
+
+    def _cleanup_in_process(self) -> None:
+        import shutil
+
+        for line in self.in_process or ():
+            action, _, path = line.partition(' ')
+            with suppress(OSError):
+                if action == 'unlink':
+                    os.unlink(path)
+                elif action == 'rmtree':
+                    shutil.rmtree(path)
 
     def _write_line(self, line: str) -> None:
         if '\n' in line:
             raise ValueError('Newlines not allowed in atexit arguments: {path!r}')
+        if is_windows:
+            # TODO: use kitten __atexit__ once kitten runs on Windows, which
+            # cleans up even if kitty crashes. There is no POSIX shared memory there.
+            if self.in_process is None:
+                import atexit
+
+                self.in_process = []
+                atexit.register(self._cleanup_in_process)
+            self.in_process.append(line)
+            return
         w = self.worker
         if w is None:
             w = self.worker = subprocess.Popen([kitten_exe(), '__atexit__'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, close_fds=True)
@@ -1851,7 +1875,12 @@ class Boss:
             run_update_check(get_options().update_check_interval * 60 * 60)
             self.update_check_started = True
         self.monitor_desktop_session_if_needed()
-        if opts.auto_reload_config >= 0 and not hasattr(self, 'config_reload_watcher_process') and opts.all_config_paths:
+        if (
+            opts.auto_reload_config >= 0
+            and not hasattr(self, 'config_reload_watcher_process')
+            and opts.all_config_paths
+            and kitten_available()
+        ):
             self.config_reload_watcher_process = subprocess.Popen(
                 [kitten_exe(), '__watch_conf__', str(os.getpid()), str(int(opts.auto_reload_config * 1000))] + list(opts.all_config_paths),
                 stdin=subprocess.PIPE,

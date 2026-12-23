@@ -92,8 +92,6 @@ func SetGenincludeAllowed(allowed bool) (previous bool) {
 
 func geninclude(path string) (string, error) {
 	cmd := exec.Command(path)
-	cmd.Env = os.Environ()
-	cmd.Env = append(cmd.Env, "KITTY_OS="+kitty_os())
 	if strings.HasSuffix(path, ".py") && utils.Access(path, utils.X_OK) != nil {
 		if utils.KittyExe() == "" || strings.HasPrefix(path, ":") {
 			cmd = exec.Command("python", path)
@@ -101,6 +99,8 @@ func geninclude(path string) (string, error) {
 			cmd = exec.Command(utils.KittyExe(), "+launch", path)
 		}
 	}
+	// set on the command that is run, as the kitty config parser does
+	cmd.Env = append(os.Environ(), "KITTY_OS="+kitty_os())
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err

@@ -22,7 +22,8 @@ import zipfile
 
 MIRROR = 'https://mirror.msys2.org/mingw/ucrt64'
 PREFIX = 'mingw-w64-ucrt-x86_64-'
-WANTED = 'python harfbuzz freetype fontconfig libpng lcms2 openssl xxhash fribidi cairo brotli zlib vulkan-headers vulkan-loader'.split()
+# libsystre is the POSIX regex of kitty, as pkg-config gnurx
+WANTED = 'python harfbuzz freetype fontconfig libpng lcms2 openssl xxhash fribidi cairo brotli zlib libsystre vulkan-headers vulkan-loader'.split()
 # Header only and not in MSYS2, the same version as in bypy/sources.json
 SIMDE_VERSION = '0.8.2'
 SIMDE_SHA256 = '59068edc3420e75c5ff85ecfd80a77196fb3a151227a666cc20abb313a5360bf'

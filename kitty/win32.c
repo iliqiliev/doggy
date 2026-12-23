@@ -10,6 +10,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
+#include <mmsystem.h>
 
 // Declared by stdlib.h only with _CRT_RAND_S, which is too late to define when
 // stdlib.h was already included, as it is by compat.h
@@ -77,6 +78,15 @@ win32_read_shared_memory(const char *name, size_t offset, size_t sz, size_t max_
     }
     UnmapViewOfFile(view);
     return ok;
+}
+
+void
+win32_play_sound(const char *path) {
+    WCHAR wpath[MAX_PATH * 2];
+    if (path && MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, sizeof(wpath) / sizeof(wpath[0])) &&
+        PlaySoundW(wpath, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT))
+        return;
+    MessageBeep(MB_OK);
 }
 
 // Ids {{{

@@ -18,6 +18,9 @@
 // can end with zeros past its actual end. Sets errno on failure.
 bool win32_read_shared_memory(const char *name, size_t offset, size_t sz, size_t max_to_read, char **data, size_t *data_sz);
 
+// Plays a sound file, or the default beep of Windows when path is NULL, without waiting
+void win32_play_sound(const char *path);
+
 // Event loops {{{
 // The event loops of kitty wait in poll() for file descriptors. On Windows
 // they wait in win32_poll() for ids given by the functions below, which are

@@ -14,6 +14,9 @@
 #include "startup-timing.h"
 #include <structmember.h>
 #include "glfw-wrapper.h"
+#ifdef _WIN32
+#include "win32.h"
+#endif
 #ifdef __APPLE__
 #include "cocoa_window.h"
 #else
@@ -3532,6 +3535,9 @@ ring_audio_bell(OSWindow *w) {
 #ifdef __APPLE__
     (void)w;
     cocoa_system_beep(OPT(bell_path));
+#elif defined(_WIN32)
+    (void)w;
+    win32_play_sound(OPT(bell_path));
 #else
     if (OPT(bell_path)) play_canberra_sound(OPT(bell_path), "kitty bell", true, "event", OPT(bell_theme));
     else {

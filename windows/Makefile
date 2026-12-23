@@ -45,7 +45,61 @@ probe: $(OUT)/conpty-probe.exe
 	cp -r $(OUT)/conpty $< $(OUT)/conpty-probe
 	cd $(OUT) && python3 -m zipfile -c conpty-probe.zip conpty-probe/
 
-clean:
-	rm -f $(OUT)/*.exe
+# kitty's C extension module, needs fetch-deps.py. The flags are those of
+# setup.py, the generated headers come from it too.
+SYSROOT = $(abspath $(OUT)/sysroot)
+PKG_CONFIG = PKG_CONFIG_LIBDIR=$(SYSROOT)/lib/pkgconfig pkg-config --define-prefix
+KITTY_PKGS = python3-embed harfbuzz fribidi cairo-fc libbrotlidec libpng lcms2 libcrypto libxxhash fontconfig freetype2 zlib gnurx
+KITTY_VERSION := $(shell cd .. && python3 -c 'import setup; print(*setup.version)')
+space := $(subst ,, )
+KITTY_CFLAGS = -std=c11 -O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-format -Wno-format-extra-args -Wstrict-prototypes \
+	-fwrapv -pthread -mno-ms-bitfields -fvisibility=hidden -D_GNU_SOURCE -D_WIN32_WINNT=0x0A00 -DNTDDI_VERSION=0x0A00000C -DNDEBUG \
+	-D_FILE_OFFSET_BITS=64 -DBASE64_STATIC_DEFINE -include compat/compat.h -Icompat -I.. -I../kitty -I../3rdparty/base64 \
+	$(shell $(PKG_CONFIG) --cflags $(KITTY_PKGS)) -I$(SYSROOT)/include
+KITTY_LIBS = $(shell $(PKG_CONFIG) --libs $(KITTY_PKGS)) -lgdi32 -lbcrypt -lshell32 -lole32 -luuid -lws2_32 -lwinmm
+KITTY_SOURCES = $(filter-out $(addprefix ../kitty/,desktop.c macos_process_info.c), $(wildcard ../kitty/*.c)) \
+	../3rdparty/ringbuf/ringbuf.c $(wildcard ../3rdparty/base64/lib/arch/*/codec.c) \
+	../3rdparty/base64/lib/tables/tables.c ../3rdparty/base64/lib/codec_choose.c ../3rdparty/base64/lib/lib.c
+KITTY_OBJECTS = $(patsubst ../%.c,$(OUT)/obj/%.o,$(KITTY_SOURCES)) $(OUT)/obj/kitty/vt-parser-dump.o $(OUT)/obj/compat.o
+GENERATED = ../kitty/docs_ref_map_generated.h ../kitty/launcher/cli-parser-data_generated.h
 
-.PHONY: all probe window-test clean
+$(GENERATED):
+	cd .. && python3 -c 'import setup; setup.build_ref_map(); setup.build_cli_parser_specs()'
+
+$(OUT)/obj/%.o: ../%.c $(wildcard ../kitty/*.h compat/*.h compat/sys/*.h) $(GENERATED) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(KITTY_CFLAGS) $(EXTRA) -c -o $@ $<
+
+$(OUT)/obj/kitty/vt-parser-dump.o: ../kitty/vt-parser.c $(wildcard ../kitty/*.h) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(KITTY_CFLAGS) -DDUMP_COMMANDS -c -o $@ $<
+
+$(OUT)/obj/compat.o: compat/compat.c $(wildcard compat/*.h compat/sys/*.h) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(KITTY_CFLAGS) -c -o $@ $<
+
+# As in get_source_specific_cflags() and get_source_specific_defines() of setup.py
+$(OUT)/obj/kitty/simd-string-128.o: EXTRA = -fopenmp-simd -DSIMDE_ENABLE_OPENMP -msse4.2
+$(OUT)/obj/kitty/simd-string-256.o: EXTRA = -fopenmp-simd -DSIMDE_ENABLE_OPENMP -mavx2 -mno-vzeroupper
+$(OUT)/obj/kitty/simd-string-512.o: EXTRA = -mavx512f -mavx512bw -mavx512vl -mno-vzeroupper
+$(OUT)/obj/kitty/data-types.o: EXTRA = -DKITTY_VCS_REV='"$(shell git rev-parse HEAD)"' -DKITTY_VERSION_SUFFIX='""' \
+	-DWRAPPED_KITTENS='"$(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())')"'
+$(OUT)/obj/kitty/screen.o: EXTRA = -DPRIMARY_VERSION=$(shell echo $$(( 4000 + $(word 1,$(KITTY_VERSION)) ))) \
+	-DSECONDARY_VERSION=$(word 2,$(KITTY_VERSION)) -DXT_VERSION='"$(subst $(space),.,$(KITTY_VERSION))"'
+$(OUT)/obj/3rdparty/base64/%.o: EXTRA = -DHAVE_AVX512=0 -DHAVE_NEON32=0 -DHAVE_NEON64=0 -DHAVE_SSSE3=0 \
+	-DHAVE_AVX2=1 -DHAVE_AVX=1 -DHAVE_SSE42=1 -DHAVE_SSE41=1 -DHAVE_SSE3=1
+$(OUT)/obj/3rdparty/base64/lib/arch/sse41/codec.o: EXTRA += -msse4.1
+$(OUT)/obj/3rdparty/base64/lib/arch/sse42/codec.o: EXTRA += -msse4.2
+$(OUT)/obj/3rdparty/base64/lib/arch/avx/codec.o: EXTRA += -mavx
+$(OUT)/obj/3rdparty/base64/lib/arch/avx2/codec.o: EXTRA += -mavx2
+
+$(OUT)/kitty/fast_data_types.pyd: $(KITTY_OBJECTS)
+	@mkdir -p $(dir $@)
+	$(CC) -shared -pthread -o $@ $(KITTY_OBJECTS) $(KITTY_LIBS)
+
+fast_data_types: $(OUT)/kitty/fast_data_types.pyd
+
+clean:
+	rm -f $(OUT)/*.exe $(KITTY_OBJECTS) $(OUT)/kitty/fast_data_types.pyd
+
+.PHONY: all probe window-test fast_data_types clean

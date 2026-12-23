@@ -4885,6 +4885,12 @@ Open the kitty shell in a new :code:`window` / :code:`tab` / :code:`overlay` /
 :code:`os_window` to control kitty using commands.
 """,
 )
+map(
+    'Open the kitty command shell',
+    'kitty_shell kitty_mod+f12 kitty_shell window',
+    only='windows',
+    long_text='As :kbd:`Ctrl+Shift+Escape` opens the Task Manager on Windows.',
+)
 
 map(
     'Increase background opacity',

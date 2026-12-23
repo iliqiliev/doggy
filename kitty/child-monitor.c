@@ -12,14 +12,31 @@
 #include "threading.h"
 #include "screen.h"
 #include "monotonic.h"
-#include <termios.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <signal.h>
+#ifdef _WIN32
+// Children run in ConPTY and are connected to kitty by pipes, which are
+// polled, read, written and closed with the functions of win32.h. There is
+// no talk thread on Windows yet.
+#include "win32.h"
+#define NO_TALK_THREAD
+struct winsize {
+    unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel;
+};
+#define read_from_child win32_pipe_read
+#define write_to_child_fd win32_pipe_write
+#define close_child_fd(fd) win32_pipe_close(fd)
+#else
+#include <termios.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <signal.h>
+#define read_from_child read
+#define write_to_child_fd write
+#define close_child_fd(fd) safe_close(fd, __FILE__, __LINE__)
+#endif
 #include <stdatomic.h>
 #include <limits.h>
 #ifdef __APPLE__
@@ -335,6 +352,10 @@ is_render_deferred_by_frame_pacing(OSWindow *w, monotonic_t now) {
 
 static void
 mask_variadic_signals(int sentinel, ...) {
+#ifdef _WIN32
+    // The signals of kitty are delivered by kitty itself on Windows
+    (void)sentinel;
+#else
     sigset_t signals;
     sigemptyset(&signals);
     va_list valist;
@@ -356,6 +377,7 @@ mask_variadic_signals(int sentinel, ...) {
         sigaction(sig, &act, NULL);
     }
     va_end(valist);
+#endif
 #endif
 }
 
@@ -393,8 +415,17 @@ new_childmonitor_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwd
     // over UNIX sockets. In particular, the single instance socket is an
     // abstract UNIX socket on Linux, which any process on the system can
     // connect to.
+#ifdef NO_TALK_THREAD
+    if (talk_fd > -1 || listen_fd > -1) {
+        PyErr_SetString(PyExc_OSError, "Listening for connections is not supported on this platform yet");
+        free_loop_data(&self->io_loop_data);
+        Py_TYPE(self)->tp_free((PyObject *)self);
+        return NULL;
+    }
+#else
     self->verify_talk_peer_uid = talk_fd > -1 && peer_credentials_are_available(talk_fd);
     self->verify_listen_peer_uid = listen_fd > -1 && peer_credentials_are_available(listen_fd);
+#endif
     self->benchmark_wakeup_fd = -1;
     if (self == NULL) return PyErr_NoMemory();
     self->death_notify = death_notify;
@@ -463,7 +494,9 @@ wakeup_main_thread(ChildMonitor *self) {
 }
 
 static void *io_loop(void *data);
+#ifndef NO_TALK_THREAD
 static void *talk_loop(void *data);
+#endif
 static void send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_async_response);
 static void wakeup_talk_loop(bool);
 static bool add_peer_to_injection_queue(int peer_fd, int pipe_fd, PeerType type);
@@ -949,6 +982,13 @@ mark_for_close(ChildMonitor *self, PyObject *args) {
 
 static bool
 pty_resize(int fd, struct winsize *dim) {
+#ifdef _WIN32
+    if (!win32_pty_resize(fd, dim->ws_col, dim->ws_row)) {
+        log_error("Failed to resize ConPTY with error: %s", win32_last_error_message());
+        return false;
+    }
+    return true;
+#else
     while (true) {
         if (ioctl(fd, TIOCSWINSZ, dim) == -1) {
             if (errno == EINTR) continue;
@@ -960,6 +1000,7 @@ pty_resize(int fd, struct winsize *dim) {
         break;
     }
     return true;
+#endif
 }
 
 static PyObject *
@@ -1612,7 +1653,15 @@ static PyObject *
 sig_queue(PyObject *self UNUSED, PyObject *args) {
     int pid, signal, value;
     if (!PyArg_ParseTuple(args, "iii", &pid, &signal, &value)) return NULL;
-#ifdef NO_SIGQUEUE
+#ifdef _WIN32
+    // Signals exist only within kitty
+    if (pid != getpid()) {
+        errno = ENOSYS;
+        PyErr_SetFromErrno(PyExc_OSError);
+        return NULL;
+    }
+    win32_raise_signal(signal, pid, value);
+#elif defined(NO_SIGQUEUE)
     if (kill(pid, signal) != 0) {
         PyErr_SetFromErrno(PyExc_OSError);
         return NULL;
@@ -1698,6 +1747,7 @@ static void *
 thread_write(void *x) {
     ThreadWriteData *data = (ThreadWriteData *)x;
     set_thread_name("KittyWriteStdin");
+#ifndef _WIN32 // pipes of the C runtime always block
     int flags = fcntl(data->fd, F_GETFL, 0);
     if (flags == -1) {
         free_twd(data);
@@ -1705,6 +1755,7 @@ thread_write(void *x) {
     }
     flags &= ~O_NONBLOCK;
     fcntl(data->fd, F_SETFL, flags);
+#endif
     size_t pos = 0;
     while (pos < data->sz) {
         errno = 0;
@@ -2316,6 +2367,10 @@ add_children(ChildMonitor *self) {
 
 static void
 hangup(pid_t pid) {
+#ifdef _WIN32
+    // Closing the ConPTY of the child, when its pipes are closed, ends it
+    (void)pid;
+#else
     errno = 0;
     pid_t pgid = getpgid(pid);
     if (errno == ESRCH) return;
@@ -2326,12 +2381,13 @@ hangup(pid_t pid) {
     if (killpg(pgid, SIGHUP) != 0) {
         if (errno != ESRCH) perror("Failed to kill child");
     }
+#endif
 }
 
 
 static void
 cleanup_child(ssize_t i) {
-    safe_close(children[i].fd, __FILE__, __LINE__);
+    close_child_fd(children[i].fd);
     if (children[i].pid > 0) hangup(children[i].pid);
 }
 
@@ -2393,7 +2449,7 @@ read_bytes(int fd, Screen *screen, size_t *bytes_read) {
         uint8_t *buf = vt_parser_create_write_buffer(screen->vt_parser, &available_buffer_space);
         if (!available_buffer_space) break;
         ssize_t len;
-        while ((len = read(fd, buf, available_buffer_space)) < 0) {
+        while ((len = read_from_child(fd, buf, available_buffer_space)) < 0) {
             if (errno == EINTR) continue;
             // poll() told us data was ready, so wait for it, but only before anything has been read
             if (errno == EAGAIN && !total) continue;
@@ -2437,6 +2493,7 @@ handle_signal(const siginfo_t *siginfo, void *data) {
     return true;
 }
 
+#ifndef _WIN32 // see reap_children()
 static void
 mark_child_for_removal(ChildMonitor *self, pid_t pid, int exit_status) {
     children_mutex(lock);
@@ -2450,6 +2507,7 @@ mark_child_for_removal(ChildMonitor *self, pid_t pid, int exit_status) {
     }
     children_mutex(unlock);
 }
+#endif
 
 static void
 mark_monitored_pids(pid_t pid, int status) {
@@ -2475,6 +2533,30 @@ reap_children(ChildMonitor *self, bool enable_close_on_child_death) {
     int status;
     pid_t pid;
     (void)self;
+#ifdef _WIN32
+    // The status is the exit code of the process on Windows. ConPTY does not
+    // end the output of a child when it exits, so it is closed then, whatever
+    // enable_close_on_child_death is: it ends the output after the last of it,
+    // and the child is removed then, as on other platforms when it closes the pty.
+    (void)enable_close_on_child_death;
+    while ((pid = win32_reap_child(&status)) > 0) {
+        children_mutex(lock);
+        // It can have exited before it was added to the children
+#define HANGUP(queue, count)                       \
+    for (size_t i = 0; i < count; i++) {           \
+        if (queue[i].pid == pid) {                 \
+            queue[i].exit_status = status;         \
+            queue[i].child_died = true;            \
+            win32_pty_hangup(queue[i].fd);         \
+        }                                          \
+    }
+        HANGUP(children, self->count);
+        HANGUP(add_queue, add_queue_count);
+#undef HANGUP
+        children_mutex(unlock);
+        mark_monitored_pids(pid, status);
+    }
+#else
     while (true) {
         pid = waitpid(-1, &status, WNOHANG);
         if (pid == -1) {
@@ -2484,6 +2566,7 @@ reap_children(ChildMonitor *self, bool enable_close_on_child_death) {
             mark_monitored_pids(pid, status);
         } else break;
     }
+#endif
 }
 
 #ifdef KITTY_PRINT_BYTES_SENT_TO_CHILD
@@ -2505,7 +2588,7 @@ write_to_child(int fd, Screen *screen) {
     ssize_t ret = 0;
     screen_mutex(lock, write);
     while (screen->write_buf_start < screen->write_buf_used) {
-        ret = write(fd, screen->write_buf + screen->write_buf_start, screen->write_buf_used - screen->write_buf_start);
+        ret = write_to_child_fd(fd, screen->write_buf + screen->write_buf_start, screen->write_buf_used - screen->write_buf_start);
 #ifdef KITTY_PRINT_BYTES_SENT_TO_CHILD
         fprintf(stderr, "Wrote: %zd bytes: ", ret);
 #endif
@@ -2593,6 +2676,14 @@ cleanup_poll_children_fds(void) {
     if (io_kqueue > -1) safe_close(io_kqueue, __FILE__, __LINE__);
     io_kqueue = -1;
 }
+#elif defined(_WIN32)
+static int
+poll_children_fds(nfds_t nfds, monotonic_t timeout) {
+    return win32_poll(children_fds, nfds, timeout);
+}
+
+static void
+cleanup_poll_children_fds(void) {}
 #else
 #ifdef __NetBSD__
 #define ppoll pollts
@@ -2724,6 +2815,29 @@ io_loop(void *data) {
 // }}}
 
 // {{{ Talk thread functions
+#ifdef NO_TALK_THREAD
+static int
+start_talk_thread(ChildMonitor *self UNUSED) {
+    return ENOSYS;
+}
+
+static void
+wakeup_talk_loop(bool in_signal_handler UNUSED) {}
+
+static bool
+add_peer_to_injection_queue(int peer_fd UNUSED, int pipe_fd UNUSED) {
+    return false;
+}
+
+static void
+send_response_to_peer(id_type peer_id UNUSED, const char *msg UNUSED, size_t msg_sz UNUSED, bool is_async_response UNUSED) {}
+
+static PyObject *
+fail_next_accepts(PyObject *s UNUSED, PyObject *a UNUSED) {
+#define fail_next_accepts_doc "fail_next_accepts(n) -> make the next n talk thread accepts fail for testing"
+    Py_RETURN_NONE;
+}
+#else
 
 typedef struct {
     int fd;
@@ -3332,6 +3446,7 @@ send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_a
     talk_mutex(unlock);
     if (wakeup) wakeup_talk_loop(false);
 }
+#endif // NO_TALK_THREAD
 
 // }}}
 

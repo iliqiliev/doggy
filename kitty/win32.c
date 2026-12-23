@@ -5,6 +5,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "win32.h"
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -278,6 +279,7 @@ pending_signals(Loop *l) {
 // Pipes {{{
 struct Pipe {
     HANDLE output, input; // the output of the child is read from output, its input written to input
+    void *pc;             // the ConPTY of the child
     Loop *loop;           // the loop the handles are bound to, NULL until first polled
     // A pending read of zero bytes completes when output is available
     OVERLAPPED zero_read, read, write;
@@ -457,15 +459,20 @@ win32_pipe_write(int fd, const void *buf, size_t n) {
     return m;
 }
 
+static void close_conpty(void *pc);
+
 int
 win32_pipe_close(int fd) {
     Pipe *p = lookup_kind(fd, PIPE);
     if (!p) return -1;
     remove_id(fd);
     // Closing the handles cancels pending I/O, its packets still arrive and
-    // refer to the pipe, so it is freed once they have
+    // refer to the pipe, so it is freed once they have. The pipes are closed
+    // first, so that ConPTY does not wait to write output nobody reads.
     CloseHandle(p->output);
     CloseHandle(p->input);
+    if (p->pc) close_conpty(p->pc);
+    p->pc = NULL;
     if (p->zero_read_pending || p->write_pending || p->stray_reads) {
         p->closed = true;
         p->loop->pipes_closing++;
@@ -497,6 +504,331 @@ on_pipe_packet(Pipe *p, const OVERLAPPED_ENTRY *e) {
         p->loop->pipes_closing--;
         free_pipe(p);
     }
+}
+// }}}
+
+// Children in ConPTY {{{
+typedef HRESULT(WINAPI *CreatePseudoConsoleFunc)(COORD, HANDLE, HANDLE, DWORD, void **);
+typedef HRESULT(WINAPI *ResizePseudoConsoleFunc)(void *, COORD);
+typedef void(WINAPI *ClosePseudoConsoleFunc)(void *);
+static struct {
+    CreatePseudoConsoleFunc create;
+    ResizePseudoConsoleFunc resize;
+    ClosePseudoConsoleFunc close;
+    DWORD error;
+} conpty;
+static INIT_ONCE conpty_once = INIT_ONCE_STATIC_INIT;
+static _Thread_local char error_message[1024];
+
+static void
+set_error_message(const char *what, DWORD code) {
+    WCHAR buf[512] = {0};
+    if (!FormatMessageW(
+            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, buf, sizeof(buf) / sizeof(buf[0]), NULL))
+        buf[0] = 0;
+    for (size_t n = wcslen(buf); n && (buf[n - 1] == L'\r' || buf[n - 1] == L'\n' || buf[n - 1] == L'.'); n--) buf[n - 1] = 0;
+    char msg[512] = {0};
+    WideCharToMultiByte(CP_UTF8, 0, buf, -1, msg, sizeof(msg), NULL, NULL);
+    snprintf(error_message, sizeof(error_message), "%s: %s (Windows error code: 0x%lx)", what, msg, (unsigned long)code);
+}
+
+const char *
+win32_last_error_message(void) {
+    return error_message;
+}
+
+static BOOL CALLBACK
+load_conpty(INIT_ONCE *once, void *param, void **ctx) {
+    (void)once; (void)param; (void)ctx;
+    // kitty always uses its own copy of ConPTY, in a folder conpty next to the
+    // module with this code. The ConPTY of Windows is too old in many of the
+    // versions kitty supports, loses graphics, reorders output and is slow.
+    WCHAR path[MAX_PATH + 32];
+    HMODULE self = NULL;
+    if (!GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)load_conpty, &self)) {
+        conpty.error = GetLastError();
+        return TRUE;
+    }
+    const DWORD n = GetModuleFileNameW(self, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) {
+        conpty.error = n ? ERROR_FILENAME_EXCED_RANGE : GetLastError();
+        return TRUE;
+    }
+    WCHAR *sep = wcsrchr(path, L'\\');
+    wcscpy(sep ? sep + 1 : path, L"conpty\\conpty.dll");
+    // conpty.dll runs the OpenConsole.exe next to it
+    HMODULE m = LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!m) {
+        conpty.error = GetLastError();
+        return TRUE;
+    }
+    conpty.create = (CreatePseudoConsoleFunc)(void *)GetProcAddress(m, "CreatePseudoConsole");
+    conpty.resize = (ResizePseudoConsoleFunc)(void *)GetProcAddress(m, "ResizePseudoConsole");
+    conpty.close = (ClosePseudoConsoleFunc)(void *)GetProcAddress(m, "ClosePseudoConsole");
+    if (!conpty.create || !conpty.resize || !conpty.close) {
+        conpty.error = ERROR_PROC_NOT_FOUND;
+        conpty.create = NULL;
+    }
+    return TRUE;
+}
+
+static DWORD WINAPI
+close_conpty_in_pool(void *pc) {
+    conpty.close(pc);
+    return 0;
+}
+
+static void
+close_conpty(void *pc) {
+    if (!QueueUserWorkItem(close_conpty_in_pool, pc, WT_EXECUTEDEFAULT)) conpty.close(pc);
+}
+
+void
+win32_pty_hangup(int pty_fd) {
+    Pipe *p = lookup_kind(pty_fd, PIPE);
+    if (p && p->pc) {
+        close_conpty(p->pc);
+        p->pc = NULL;
+    }
+}
+
+bool
+win32_pty_resize(int pty_fd, unsigned cols, unsigned rows) {
+    Pipe *p = lookup_kind(pty_fd, PIPE);
+    if (!p) return false;
+    if (!p->pc) return true;
+    const HRESULT hr = conpty.resize(p->pc, (COORD){(SHORT)(cols > 32767 ? 32767 : cols), (SHORT)(rows > 32767 ? 32767 : rows)});
+    if (FAILED(hr)) {
+        set_error_message("ResizePseudoConsole() failed", (DWORD)hr);
+        errno = EINVAL;
+        return false;
+    }
+    return true;
+}
+
+// Exited children, until reaped
+typedef struct {
+    HANDLE process;
+    pid_t pid;
+} Running;
+static struct {
+    pid_t pid;
+    int exit_code;
+} exited[256];
+static size_t num_exited;
+static SRWLOCK exited_lock = SRWLOCK_INIT;
+
+static void CALLBACK
+on_child_exit(PTP_CALLBACK_INSTANCE instance, void *data, PTP_WAIT wait, TP_WAIT_RESULT result) {
+    (void)instance; (void)result;
+    Running *r = data;
+    DWORD code = 0;
+    GetExitCodeProcess(r->process, &code);
+    AcquireSRWLockExclusive(&exited_lock);
+    if (num_exited < sizeof(exited) / sizeof(exited[0])) {
+        exited[num_exited].pid = r->pid;
+        exited[num_exited++].exit_code = (int)code;
+    }
+    ReleaseSRWLockExclusive(&exited_lock);
+    win32_raise_signal(SIGCHLD, r->pid, (int)code);
+    CloseThreadpoolWait(wait); // freed once this callback returns
+    CloseHandle(r->process);
+    free(r);
+}
+
+pid_t
+win32_reap_child(int *exit_code) {
+    pid_t ans = 0;
+    AcquireSRWLockExclusive(&exited_lock);
+    if (num_exited) {
+        ans = exited[0].pid;
+        *exit_code = exited[0].exit_code;
+        memmove(exited, exited + 1, --num_exited * sizeof(exited[0]));
+    }
+    ReleaseSRWLockExclusive(&exited_lock);
+    return ans;
+}
+
+static WCHAR *
+to_wide(const char *s) {
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
+    if (n <= 0) return NULL;
+    WCHAR *ans = malloc(n * sizeof(WCHAR));
+    if (ans) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, ans, n);
+    return ans;
+}
+
+typedef struct {
+    WCHAR *data;
+    size_t len, capacity;
+    bool failed;
+} WBuf;
+
+static void
+wappend(WBuf *b, const WCHAR *s, size_t n) {
+    if (b->failed) return;
+    if (b->len + n + 2 > b->capacity) {
+        const size_t cap = (b->len + n + 2) * 2;
+        WCHAR *d = realloc(b->data, cap * sizeof(WCHAR));
+        if (!d) {
+            b->failed = true;
+            return;
+        }
+        b->data = d;
+        b->capacity = cap;
+    }
+    memcpy(b->data + b->len, s, n * sizeof(WCHAR));
+    b->len += n;
+    b->data[b->len] = 0;
+}
+
+// Quotes an argument as CommandLineToArgvW() and the C runtime parse it
+static void
+append_quoted(WBuf *b, const WCHAR *arg) {
+    if (*arg && !wcspbrk(arg, L" \t\n\v\"")) {
+        wappend(b, arg, wcslen(arg));
+        return;
+    }
+    wappend(b, L"\"", 1);
+    for (const WCHAR *c = arg;; c++) {
+        size_t backslashes = 0;
+        while (*c == L'\\') {
+            c++;
+            backslashes++;
+        }
+        if (!*c) {
+            // doubled, as the closing quote follows them
+            for (size_t i = 0; i < backslashes * 2; i++) wappend(b, L"\\", 1);
+            break;
+        }
+        if (*c == L'"') {
+            for (size_t i = 0; i < backslashes * 2 + 1; i++) wappend(b, L"\\", 1);
+        } else {
+            for (size_t i = 0; i < backslashes; i++) wappend(b, L"\\", 1);
+        }
+        wappend(b, c, 1);
+    }
+    wappend(b, L"\"", 1);
+}
+
+// The parts of win32_spawn() that free memory on failure
+typedef struct {
+    WBuf cmdline, env;
+    WCHAR *cwd;
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs;
+    HANDLE their_input, their_output;
+} SpawnData;
+
+static void
+free_spawn_data(SpawnData *d) {
+    free(d->cmdline.data);
+    free(d->env.data);
+    free(d->cwd);
+    if (d->attrs) {
+        DeleteProcThreadAttributeList(d->attrs);
+        free(d->attrs);
+    }
+    if (d->their_input) CloseHandle(d->their_input);
+    if (d->their_output) CloseHandle(d->their_output);
+}
+
+pid_t
+win32_spawn(const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, int *pty_fd) {
+    InitOnceExecuteOnce(&conpty_once, load_conpty, NULL, NULL);
+    if (!conpty.create) {
+        set_error_message("Failed to load conpty\\conpty.dll", conpty.error);
+        errno = ENOENT;
+        return -1;
+    }
+    if (!argv || !argv[0]) {
+        snprintf(error_message, sizeof(error_message), "No command to run");
+        errno = EINVAL;
+        return -1;
+    }
+    SpawnData d = {0};
+#define fail(msg, code, err)                      {                                                 set_error_message(msg, code);                 free_spawn_data(&d);                          errno = err;                                  return -1;                                }
+    for (const char *const *a = argv; *a; a++) {
+        WCHAR *w = to_wide(*a);
+        if (!w) fail("An argument is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
+        if (a != argv) wappend(&d.cmdline, L" ", 1);
+        append_quoted(&d.cmdline, w);
+        free(w);
+    }
+    if (env) {
+        for (const char *const *e = env; *e; e++) {
+            WCHAR *w = to_wide(*e);
+            if (!w) fail("An environment variable is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
+            wappend(&d.env, w, wcslen(w) + 1); // with its terminating zero
+            free(w);
+        }
+        wappend(&d.env, L"", 1); // the block ends with an empty string
+    }
+    if (cwd && *cwd && !(d.cwd = to_wide(cwd))) fail("The working directory is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
+    if (d.cmdline.failed || d.env.failed) fail("Out of memory", ERROR_OUTOFMEMORY, ENOMEM);
+
+    const int fd = win32_pty_pipes(&d.their_input, &d.their_output);
+    if (fd < 0) fail("Failed to create the pipes for ConPTY", GetLastError(), errno);
+    Pipe *p = lookup_kind(fd, PIPE);
+    const HRESULT hr = conpty.create(
+        (COORD){(SHORT)(cols > 32767 ? 32767 : cols), (SHORT)(rows > 32767 ? 32767 : rows)}, d.their_input, d.their_output, 0, &p->pc);
+    if (FAILED(hr)) {
+        win32_pipe_close(fd);
+        fail("CreatePseudoConsole() failed", (DWORD)hr, EIO);
+    }
+    // ConPTY has its own handles to the pipes now
+    CloseHandle(d.their_input);
+    CloseHandle(d.their_output);
+    d.their_input = d.their_output = NULL;
+
+    STARTUPINFOEXW si = {.StartupInfo.cb = sizeof(si)};
+    // So that the child does not get the standard handles of kitty
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+    SIZE_T sz = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &sz);
+    if (!(d.attrs = malloc(sz)) || !InitializeProcThreadAttributeList(d.attrs, 1, 0, &sz)) {
+        free(d.attrs);
+        d.attrs = NULL;
+        win32_pipe_close(fd);
+        fail("InitializeProcThreadAttributeList() failed", GetLastError(), ENOMEM);
+    }
+    if (!UpdateProcThreadAttribute(d.attrs, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, p->pc, sizeof(p->pc), NULL, NULL)) {
+        win32_pipe_close(fd);
+        fail("UpdateProcThreadAttribute() failed", GetLastError(), EIO);
+    }
+    si.lpAttributeList = d.attrs;
+    PROCESS_INFORMATION pi = {0};
+    if (!CreateProcessW(
+            NULL, d.cmdline.data, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env ? d.env.data : NULL,
+            d.cwd, &si.StartupInfo, &pi)) {
+        const DWORD code = GetLastError();
+        win32_pipe_close(fd);
+        char msg[256];
+        snprintf(msg, sizeof(msg), "Failed to run %.200s", argv[0]);
+        fail(msg, code, code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND ? ENOENT : EIO);
+    }
+    CloseHandle(pi.hThread);
+    Running *r = calloc(1, sizeof(Running));
+    if (r) {
+        r->process = pi.hProcess;
+        r->pid = (pid_t)pi.dwProcessId;
+    }
+    // The handle is kept until the child exits, so that its id is not reused before it is reaped
+    PTP_WAIT wait = r ? CreateThreadpoolWait(on_child_exit, r, NULL) : NULL;
+    if (wait) SetThreadpoolWait(wait, pi.hProcess, NULL);
+    else {
+        const DWORD code = r ? GetLastError() : ERROR_OUTOFMEMORY;
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hProcess);
+        free(r);
+        win32_pipe_close(fd);
+        fail("Failed to watch for the exit of the child", code, EIO);
+    }
+#undef fail
+    free_spawn_data(&d);
+    *pty_fd = fd;
+    return (pid_t)pi.dwProcessId;
 }
 // }}}
 

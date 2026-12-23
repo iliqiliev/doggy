@@ -62,5 +62,28 @@ bool win32_is_loop_fd(int fd);
 int win32_pty_pipes(void **conpty_input, void **conpty_output);
 ssize_t win32_pipe_read(int fd, void *buf, size_t n);
 ssize_t win32_pipe_write(int fd, const void *buf, size_t n);
+// Closes the pipes, and the ConPTY of the child if they have one, which ends
+// the child. ConPTY is closed in a thread of the pool, as that can wait.
 int win32_pipe_close(int fd);
+// }}}
+
+// Children in ConPTY {{{
+// Runs argv in a new ConPTY of this size, in cwd and with the environment env,
+// both inherited when NULL. env is a list of "NAME=value" ending with NULL,
+// all strings in UTF-8. Returns the process id and the pipes to the child as
+// pty_fd, or -1 with errno set. When the child exits SIGCHLD is raised, see
+// win32_raise_signal(), and the exit is reported by win32_reap_child().
+pid_t win32_spawn(const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, int *pty_fd);
+// Closes the ConPTY of a child, given its pipes, which stay open. ConPTY
+// writes the last output of the child and then the output ends. ConPTY keeps
+// running when the child exits, so this is how kitty learns of the end of
+// its output. ConPTY ends the processes still attached to it.
+void win32_pty_hangup(int pty_fd);
+// Resizes the ConPTY of a child, given its pipes
+bool win32_pty_resize(int pty_fd, unsigned cols, unsigned rows);
+// Returns a child that exited and its exit code, as waitpid() with WNOHANG
+// does, or 0 if none has exited since the last call
+pid_t win32_reap_child(int *exit_code);
+// Describes the error of the last failed call, for messages to the user
+const char *win32_last_error_message(void);
 // }}}

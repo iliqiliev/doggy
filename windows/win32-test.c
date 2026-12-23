@@ -180,10 +180,161 @@ test_loops(void) {
     errno = 0;
     check(win32_poll(fds, 1, 0) == -1 && errno == EINVAL);
 }
+// Children in ConPTY {{{
+typedef struct {
+    char data[256 * 1024];
+    size_t len;
+} Output;
+
+// Polls until the output of the child contains want or ends, returns whether it does
+static bool
+read_until(struct pollfd *fds, int fd, Output *out, const char *want, double timeout, bool *eof) {
+    const double end = now() + timeout;
+    while (now() < end) {
+        out->data[out->len] = 0;
+        if (want && strstr(out->data, want)) return true;
+        if (*eof) return false;
+        fds[2] = (struct pollfd){.fd = fd, .events = POLLIN};
+        if (win32_poll(fds, 3, 100 * 1000000LL) > 0 && (fds[2].revents & (POLLIN | POLLHUP))) {
+            ssize_t n;
+            while ((n = win32_pipe_read(fd, out->data + out->len, sizeof(out->data) - 1 - out->len)) > 0) out->len += n;
+            if (n == 0) *eof = true;
+        }
+    }
+    return false;
+}
+
+static pid_t
+wait_for_exit(struct pollfd *fds, int signal_fd, int *code, double timeout) {
+    const double end = now() + timeout;
+    pid_t pid;
+    while (!(pid = win32_reap_child(code)) && now() < end) {
+        fds[2].fd = -1;
+        if (win32_poll(fds, 3, 100 * 1000000LL) > 0 && (fds[1].revents & POLLIN)) {
+            siginfo_t si[4];
+            win32_read_signals(signal_fd, si, 4);
+        }
+    }
+    return pid;
+}
+
+static void
+test_conpty(void) {
+    WCHAR path[MAX_PATH];
+    GetModuleFileNameW(NULL, path, MAX_PATH);
+    wcscpy(wcsrchr(path, L'\\') + 1, L"conpty\\conpty.dll");
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+        printf("ConPTY: skipped, there is no conpty\\conpty.dll next to this program\n");
+        return;
+    }
+    if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) {
+        printf("ConPTY: skipped, the ConPTY of kitty does not work in Wine\n");
+        return;
+    }
+    int wakeup_fd, signal_fd;
+    check(win32_loop_create(&wakeup_fd, &signal_fd));
+    const int handled[] = {SIGCHLD};
+    win32_handle_signals(signal_fd, handled, 1);
+    struct pollfd fds[3] = {{.fd = wakeup_fd, .events = POLLIN}, {.fd = signal_fd, .events = POLLIN}, {.fd = -1}};
+    static Output out;
+    bool eof = false;
+
+    // Failures
+    errno = 0;
+    int fd = -1;
+    const char *missing[] = {"C:\\does not exist.exe", NULL};
+    check(win32_spawn(missing, NULL, NULL, 80, 24, &fd) == -1 && errno == ENOENT && fd == -1);
+    check(strstr(win32_last_error_message(), "does not exist") != NULL);
+
+    // Output, environment, working directory, resize and exit code. The pause
+    // lets the resize happen before mode reports the size.
+    const char *argv[] = {"cmd.exe", "/d", "/c", "echo env: [%KITTY_TEST%] in %CD% & ping -n 2 127.0.0.1 >nul & mode con & exit 7", NULL};
+    char path_var[8192];
+    snprintf(path_var, sizeof(path_var), "PATH=%s", getenv("PATH"));
+    const char *env[] = {"KITTY_TEST=a b \"c\" Здравей", "SystemRoot=C:\\Windows", path_var, NULL};
+    const double start = now();
+    const pid_t pid = win32_spawn(argv, "C:\\Windows", env, 80, 24, &fd);
+    if (pid <= 0) fprintf(stderr, "spawn failed: %s\n", win32_last_error_message());
+    check(pid > 0 && fd >= 0x10000);
+    check(win32_pty_resize(fd, 97, 31));
+    check(read_until(fds, fd, &out, "Columns:", 10, &eof));
+    check(strstr(out.data, "env: [a b \"c\" Здравей] in C:\\Windows") != NULL);
+    if (failures) {
+        FILE *f = fopen("win32-test-output.txt", "wb");
+        fwrite(out.data, 1, out.len, f);
+        fclose(f);
+    }
+    int code = 0;
+    const pid_t reaped = wait_for_exit(fds, signal_fd, &code, 10);
+    check(reaped == pid && code == 7);
+    printf("ConPTY: the exit of the child was reported after %.0f ms\n", (now() - start) * 1000);
+    check(win32_reap_child(&code) == 0);
+    // The output ends only once ConPTY is closed
+    check(!eof);
+    win32_pty_hangup(fd);
+    const double hung_up = now();
+    read_until(fds, fd, &out, NULL, 5, &eof);
+    check(eof);
+    printf("ConPTY: the output ended %.0f ms after the hangup\n", (now() - hung_up) * 1000);
+    char *cols = strstr(out.data, "Columns:");
+    check(cols && atoi(cols + strlen("Columns:")) == 97);
+    check(win32_pipe_close(fd) == 0);
+
+    // Quoting of arguments, as programs using the C runtime parse them
+    char self_path[MAX_PATH * 3];
+    GetModuleFileNameW(NULL, path, MAX_PATH);
+    WideCharToMultiByte(CP_UTF8, 0, path, -1, self_path, sizeof(self_path), NULL, NULL);
+    const char *args[] = {self_path, "--print-args", "plain", "with space", "", "quote\"inside", "trailing\\", "\\\\server\\share\\", "back\\\"slash", "Здравей", NULL};
+    out.len = 0;
+    eof = false;
+    check(win32_spawn(args, NULL, NULL, 200, 24, &fd) > 0);
+    read_until(fds, fd, &out, "end of args", 10, &eof);
+    check(strstr(out.data, "[plain] [with space] [] [quote\"inside] [trailing\\] [\\\\server\\share\\] [back\\\"slash] [Здравей] end of args") != NULL);
+    if (failures) {
+        FILE *f = fopen("win32-test-args.txt", "wb");
+        fwrite(out.data, 1, out.len, f);
+        fclose(f);
+    }
+    wait_for_exit(fds, signal_fd, &code, 10);
+    check(win32_pipe_close(fd) == 0);
+
+    // Closing a child that is running ends it
+    const char *sleeper[] = {"cmd.exe", "/d", "/c", "echo started & ping -n 30 127.0.0.1 >nul", NULL};
+    out.len = 0;
+    eof = false;
+    const pid_t pid2 = win32_spawn(sleeper, NULL, NULL, 80, 24, &fd);
+    check(pid2 > 0);
+    check(read_until(fds, fd, &out, "started", 10, &eof));
+    const double closed = now();
+    check(win32_pipe_close(fd) == 0);
+    check(now() - closed < 0.1); // does not wait for ConPTY
+    check(wait_for_exit(fds, signal_fd, &code, 10) == pid2);
+    printf("ConPTY: a child ended %.0f ms after its pipes were closed, with exit code 0x%x\n", (now() - closed) * 1000, (unsigned)code);
+    win32_loop_destroy(wakeup_fd);
+}
 // }}}
 
+#include <shellapi.h>
+
+// Prints the arguments, for the test of quoting
+static int
+print_args(void) {
+    int argc;
+    WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    SetConsoleOutputCP(CP_UTF8);
+    for (int i = 2; i < argc; i++) {
+        char buf[1024];
+        WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, buf, sizeof(buf), NULL, NULL);
+        printf("[%s] ", buf);
+    }
+    printf("end of args\n");
+    fflush(stdout);
+    return 0;
+}
+
 int
-main(void) {
+main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--print-args") == 0) return print_args();
     // The way a client creates the object, it must stay open until kitty has read it
     const char payload[] = "xxxPIXELDATAyyyyy";
     const size_t psz = sizeof(payload) - 1;
@@ -218,6 +369,7 @@ main(void) {
     check(!win32_read_shared_memory("\xff invalid UTF-8", 0, 0, 1000, &data, &sz) && errno == EINVAL);
 
     test_loops();
+    test_conpty();
     printf(failures ? "%d checks failed\n" : "win32: all checks passed\n", failures);
     return failures ? 1 : 0;
 }

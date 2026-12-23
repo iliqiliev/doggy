@@ -10,7 +10,7 @@ from types import MethodType
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
-from kitty.constants import kitty_exe
+from kitty.constants import is_windows, kitty_exe
 from kitty.rc.base import PayloadGetter, all_command_names, command_for_name
 
 from .base import BaseTest
@@ -51,24 +51,44 @@ class TestRemoteControl(BaseTest):
         closers: list[Callable[[], None]] = []
         fake_atexit = cast(Any, Mock(unlink=unlinked.append))
 
+        # On Windows the listening sockets are not closed at exit, and Python
+        # has no AF_UNIX sockets, which Windows has
+        windows_listeners: list[int] = []
+
         def listen(spec: str) -> str:
-            return listen_on(spec, fake_atexit)[1]
+            fd, ans = listen_on(spec, fake_atexit)
+            if is_windows:
+                windows_listeners.append(fd)
+            return ans
+
+        def close_windows_socket(fd: int) -> None:
+            socket.socket(fileno=fd).close()
 
         with patch('atexit.register', closers.append), tempfile.TemporaryDirectory() as tdir:
             try:
                 path = os.path.join(tdir, 'sock')
                 # A socket left behind by a process that was killed
-                stale = socket.socket(socket.AF_UNIX)
-                stale.bind(path)
-                stale.close()
+                if is_windows:
+                    from kitty.fast_data_types import win32_unix_listen
+
+                    close_windows_socket(win32_unix_listen(path))
+                else:
+                    stale = socket.socket(socket.AF_UNIX)
+                    stale.bind(path)
+                    stale.close()
                 self.assertTrue(os.path.exists(path))
                 self.ae(listen(f'unix:{path}'), f'unix:{path}')
                 self.ae(unlinked, [path])
                 # The socket is now live, so a second listener must fail and not remove it
                 with self.assertRaisesRegex(OSError, 'Another process is already listening'):
                     listen(f'unix:{path}')
-                with socket.socket(socket.AF_UNIX) as c:
-                    c.connect(path)
+                if is_windows:
+                    from kitty.fast_data_types import win32_unix_send
+
+                    win32_unix_send(path, b'')
+                else:
+                    with socket.socket(socket.AF_UNIX) as c:
+                        c.connect(path)
                 # A file that is not a socket must never be removed
                 fpath = os.path.join(tdir, 'file')
                 with open(fpath, 'w') as f:
@@ -86,6 +106,8 @@ class TestRemoteControl(BaseTest):
             finally:
                 for close in closers:
                     close()
+                for fd in windows_listeners:
+                    close_windows_socket(fd)
 
     def test_listen_on_random_port_from_config(self):
         from kitty.main import expand_listen_on
@@ -483,9 +505,11 @@ class TestRemoteControl(BaseTest):
 
         command = command_for_name('set-background-image')
         buffers = command.stream_in_flight.buffers
-        with tempfile.NamedTemporaryFile(suffix='.png') as f:
-            f.write(b'\x89PNG\r\n\x1a\n' + b'x' * 2048)
-            f.flush()
+        # Not a NamedTemporaryFile, which cannot be opened again by its name on Windows
+        with tempfile.TemporaryDirectory() as tdir:
+            png = os.path.join(tdir, 'x.png')
+            with open(png, 'wb') as f:
+                f.write(b'\x89PNG\r\n\x1a\n' + b'x' * 2048)
             calls = 0
             orig = KittyBoss.call_remote_control
 
@@ -497,7 +521,7 @@ class TestRemoteControl(BaseTest):
                 return command.handle_streamed_data(b'x', payload_get)
 
             with patch.object(command, 'response_from_kitty', response_from_kitty), self.assertRaises(ValueError):
-                orig(Mock(), None, ('set-background-image', f.name))
+                orig(Mock(), None, ('set-background-image', png))
         self.ae(calls, 3)
         self.ae(buffers, {})
 
@@ -1118,23 +1142,32 @@ class TestRemoteControl(BaseTest):
                 response({'colors': {'transparent_background_colors': bad}})
 
 
+# The peers kitty talks to are sockets, on Windows their handles, which are not fds
+PEER_OF_SOCKET = """
+def peer(s):
+    return s.dup().detach() if os.name == 'nt' else os.dup(s.fileno())
+"""
+
 TALK_THREAD_SURVIVES_ACCEPT_ERROR = """
 import os, socket, sys, time
 from kitty.fast_data_types import ChildMonitor
-ls = socket.socket(socket.AF_UNIX)
-ls.bind(sys.argv[1])
+# Python on Windows has no AF_UNIX sockets
+family = socket.AF_INET if os.name == 'nt' else socket.AF_UNIX
+address = ('127.0.0.1', 0) if os.name == 'nt' else sys.argv[1]
+ls = socket.socket(family)
+ls.bind(address)
 ls.listen(8)
 cm = ChildMonitor(lambda *a: None, None, -1, ls.fileno())
 a, b = socket.socketpair()
-cm.inject_peer(os.dup(a.fileno()))
+cm.inject_peer(peer(a))
 cm.fail_next_accepts(2)
-c = socket.socket(socket.AF_UNIX)
-c.connect(sys.argv[1])
+c = socket.socket(family)
+c.connect(ls.getsockname())
 deadline = time.monotonic() + 10
 while cm.fail_next_accepts(-1) and time.monotonic() < deadline:
     time.sleep(0.01)
 assert cm.fail_next_accepts(-1) == 0, 'injected accept errors not consumed'
-cm.inject_peer(os.dup(b.fileno()))
+cm.inject_peer(peer(b))
 print('ok', flush=True)
 os._exit(0)
 """
@@ -1147,9 +1180,9 @@ cm = ChildMonitor(lambda *a: None, None)
 a, a_remote = socket.socketpair()
 b, b_remote = socket.socketpair()
 big = os.urandom(8 * 1024 * 1024)
-pa = cm.inject_peer(os.dup(a.fileno()))
+pa = cm.inject_peer(peer(a))
 send_data_to_peer(pa, big)
-pb = cm.inject_peer(os.dup(b.fileno()))
+pb = cm.inject_peer(peer(b))
 send_data_to_peer(pb, b'hello')
 b_remote.settimeout(10)
 assert b_remote.recv(16) == b'hello'
@@ -1438,9 +1471,9 @@ class TestTalkThread(BaseTest):
         self.assertEqual('', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_WINDOWS))
 
     def test_talk_thread_not_blocked_by_stalled_peer(self):
-        self.run_script(TALK_THREAD_STALLED_PEER)
+        self.run_script(PEER_OF_SOCKET + TALK_THREAD_STALLED_PEER)
 
     def test_talk_thread_survives_accept_errors(self):
         with tempfile.TemporaryDirectory() as tdir:
-            stderr = self.run_script(TALK_THREAD_SURVIVES_ACCEPT_ERROR, os.path.join(tdir, 's'))
+            stderr = self.run_script(PEER_OF_SOCKET + TALK_THREAD_SURVIVES_ACCEPT_ERROR, os.path.join(tdir, 's'))
         self.assertEqual(stderr.count('accept() on talk socket failed'), 1, stderr)

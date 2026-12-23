@@ -51,7 +51,8 @@ func get_file_state(fi fs.FileInfo) *file_state {
 }
 
 func get_file_state_from_path(path string) (*file_state, error) {
-	if s, err := os.Stat(path); err != nil {
+	// utils.Stat() gives the file index on Windows too
+	if s, err := utils.Stat(path); err != nil {
 		return nil, err
 	} else {
 		return get_file_state(s), nil
@@ -102,7 +103,7 @@ func key_for_path(path, extra_key string) (key, resolved_path string, err error)
 		return
 	}
 
-	info, err := os.Stat(resolved_path)
+	info, err := utils.Stat(resolved_path)
 	if err != nil {
 		return
 	}
@@ -174,7 +175,7 @@ func (dc *DiskCache) write_entries_if_dirty() (err error) {
 			}
 		}()
 		if err = os.WriteFile(temp, d, 0o600); err == nil {
-			if err = os.Rename(temp, path); err == nil {
+			if err = utils.ReplaceFile(temp, path); err == nil {
 				removed = true
 			}
 		}
@@ -309,7 +310,7 @@ func (dc *DiskCache) export_to_get_dir(key, path string) (string, error) {
 	if err := os.Link(path, temp); err != nil {
 		return "", err
 	}
-	if err := os.Rename(temp, dest); err != nil {
+	if err := utils.ReplaceFile(temp, dest); err != nil {
 		_ = os.Remove(temp)
 		return "", err
 	}

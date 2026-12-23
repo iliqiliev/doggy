@@ -348,7 +348,8 @@ def end_startup_notification_x11(ctx: 'StartupCtx') -> None:
 
 
 def init_startup_notification(window_handle: int | None, startup_id: str | None = None) -> Optional['StartupCtx']:
-    if is_macos or is_wayland():
+    # Startup notification is an X11 protocol
+    if is_macos or is_windows or is_wayland():
         return None
     if window_handle is None:
         log_error('Could not perform startup notification as window handle not present')

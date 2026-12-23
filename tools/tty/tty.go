@@ -28,6 +28,10 @@ type Term struct {
 	states  []unix.Termios
 }
 
+func (self *Term) write(b []byte) (int, error) {
+	return self.os_file.Write(b)
+}
+
 func eintr_retry_noret(f func() error) error {
 	for {
 		qerr := f()

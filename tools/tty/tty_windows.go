@@ -41,12 +41,17 @@ type Winsize struct {
 	Row, Col, Xpixel, Ypixel uint16
 }
 
+const cp_utf8 = 65001
+
 type Term struct {
 	os_file *os.File // CONOUT$
 	in      *os.File // CONIN$
 	states  []Termios
 	current Termios
 	pending []byte // characters read but not returned yet
+	// The output code page of the console before it was opened, to restore
+	// on close, when it was not UTF-8
+	original_output_cp uint32
 	// Called when the console is resized, from the goroutine reading it
 	OnResize func()
 }
@@ -118,6 +123,13 @@ func OpenTerm(name string, operations ...TermiosOperation) (self *Term, err erro
 		return nil, err
 	}
 	self = &Term{os_file: out, in: in}
+	// Writes are UTF-8 bytes, given to the console as they are, which is
+	// several times faster than the WriteConsoleW() of os.File, which
+	// converts them to UTF-16, a character at a time, for the console to
+	// convert them back to UTF-8 for the terminal
+	if cp, cerr := windows.GetConsoleOutputCP(); cerr == nil && cp != cp_utf8 && windows.SetConsoleOutputCP(cp_utf8) == nil {
+		self.original_output_cp = cp
+	}
 	if err = self.Tcgetattr(&self.current); err != nil {
 		self.Close()
 		return nil, err
@@ -154,9 +166,22 @@ func (self *Term) InputHandle() windows.Handle {
 	return windows.Handle(self.in.Fd())
 }
 
+func (self *Term) write(b []byte) (int, error) {
+	if self.os_file == nil {
+		return 0, os.ErrClosed
+	}
+	var n uint32
+	// Large writes are split, as the console rejects them
+	err := windows.WriteFile(windows.Handle(self.os_file.Fd()), b[:min(len(b), 1<<20)], &n, nil)
+	return int(n), err
+}
+
 func (self *Term) Close() error {
 	if self.os_file == nil {
 		return nil
+	}
+	if self.original_output_cp != 0 {
+		_ = windows.SetConsoleOutputCP(self.original_output_cp)
 	}
 	err := self.os_file.Close()
 	if ierr := self.in.Close(); err == nil {

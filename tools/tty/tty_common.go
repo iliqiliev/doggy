@@ -49,12 +49,12 @@ func clamp(v, lo, hi int64) int64 {
 }
 
 func (self *Term) Write(b []byte) (int, error) {
-	return self.os_file.Write(b)
+	return self.write(b)
 }
 
 func (self *Term) WriteAll(b []byte) error {
 	for len(b) > 0 {
-		n, err := self.os_file.Write(b)
+		n, err := self.write(b)
 		if err != nil && !is_temporary_error(err) {
 			return err
 		}
@@ -68,7 +68,7 @@ func (self *Term) WriteAllString(s string) error {
 }
 
 func (self *Term) WriteString(b string) (int, error) {
-	return self.os_file.WriteString(b)
+	return self.write(utils.UnsafeStringToBytes(b))
 }
 
 func (self *Term) DebugPrintln(a ...any) {

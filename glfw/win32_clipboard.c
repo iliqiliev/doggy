@@ -86,8 +86,8 @@ get_own_data(const _GLFWClipboardData *cd, const char *mime, size_t *size) {
     return ans;
 }
 
-static HGLOBAL
-global_from_data(const void *data, size_t size) {
+HGLOBAL
+_glfwGlobalFromDataWin32(const void *data, size_t size) {
     HGLOBAL ans = GlobalAlloc(GMEM_MOVEABLE, size ? size : 1);
     if (!ans) return NULL;
     void *p = GlobalLock(ans);
@@ -96,8 +96,8 @@ global_from_data(const void *data, size_t size) {
     return ans;
 }
 
-static HGLOBAL
-global_from_text(const char *text, size_t size) {
+HGLOBAL
+_glfwGlobalFromTextWin32(const char *text, size_t size) {
     // Windows applications expect CRLF line endings
     char *crlf = malloc(2 * size + 1);
     if (!crlf) return NULL;
@@ -110,7 +110,7 @@ global_from_text(const char *text, size_t size) {
     WCHAR *wide = _glfwWideFromUTF8(crlf);
     free(crlf);
     if (!wide) return NULL;
-    HGLOBAL ans = global_from_data(wide, (wcslen(wide) + 1) * sizeof(WCHAR));
+    HGLOBAL ans = _glfwGlobalFromDataWin32(wide, (wcslen(wide) + 1) * sizeof(WCHAR));
     free(wide);
     return ans;
 }
@@ -125,7 +125,7 @@ _glfwRenderClipboardFormatWin32(UINT format) {
         size_t size;
         char *data = get_own_data(cd, cd->mime_types[i], &size);
         if (data) {
-            HGLOBAL g = format == CF_UNICODETEXT ? global_from_text(data, size) : global_from_data(data, size);
+            HGLOBAL g = format == CF_UNICODETEXT ? _glfwGlobalFromTextWin32(data, size) : _glfwGlobalFromDataWin32(data, size);
             if (g && !SetClipboardData(format, g)) GlobalFree(g);
             free(data);
         }

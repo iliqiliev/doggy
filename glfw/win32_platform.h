@@ -118,9 +118,16 @@ void _glfwPollMonitorsWin32(void);
 void _glfwUpdateTitlebarThemeWin32(_GLFWwindow *window);
 monotonic_t _glfwMessageTimeWin32(void);
 
-// Drops onto windows, in win32_dnd.c
+// Drops onto windows and drags from them, in win32_dnd.c
 void _glfwRegisterDropTargetWin32(_GLFWwindow *window);
 void _glfwRevokeDropTargetWin32(_GLFWwindow *window);
+void _glfwRunDragWin32(GLFWid instance_id);
+#define WM_KITTY_START_DRAG (WM_APP + 2)
+
+// Memory for the clipboard and drags, in win32_clipboard.c, text is converted
+// to UTF-16 with CRLF line endings
+HGLOBAL _glfwGlobalFromDataWin32(const void *data, size_t size);
+HGLOBAL _glfwGlobalFromTextWin32(const char *text, size_t size);
 
 // The clipboard, in win32_clipboard.c, called by the helper window
 void _glfwRenderClipboardFormatWin32(UINT format);

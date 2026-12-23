@@ -138,6 +138,7 @@ helper_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             break;
         case WM_DISPLAYCHANGE: _glfwPollMonitorsWin32(); break;
+        case WM_KITTY_START_DRAG: _glfwRunDragWin32((GLFWid)lparam); return 0;
         case WM_RENDERFORMAT: _glfwRenderClipboardFormatWin32((UINT)wparam); return 0;
         case WM_RENDERALLFORMATS: _glfwRenderAllClipboardFormatsWin32(); return 0;
         case WM_DESTROYCLIPBOARD:

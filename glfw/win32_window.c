@@ -1186,26 +1186,6 @@ _glfwPlatformGrabKeyboard(bool grab UNUSED) {
     return false;
 }
 
-int
-_glfwPlatformStartDrag(_GLFWwindow *window UNUSED, const GLFWimage *thumbnail UNUSED) {
-    return ENOTSUP;
-}
-
-void
-_glfwPlatformCancelDrag(_GLFWwindow *window UNUSED) {}
-
-void
-_glfwPlatformFreeDragSourceData(void) {}
-
-int
-_glfwPlatformDragDataReady(const char *mime_type UNUSED, const char *data UNUSED, size_t sz UNUSED, int type UNUSED) {
-    return ENOTSUP;
-}
-
-int
-_glfwPlatformChangeDragImage(const GLFWimage *thumbnail UNUSED) {
-    return ENOTSUP;
-}
 
 void
 _glfwPlatformGetRequiredInstanceExtensions(char **extensions UNUSED) {}

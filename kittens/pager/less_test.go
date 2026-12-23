@@ -1413,7 +1413,7 @@ func TestFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	command("e")
-	if !strings.Contains(a.message, "no such file") || a.files.docs[a.files.current] != a.document {
+	if !strings.Contains(a.message, not_found) || a.files.docs[a.files.current] != a.document {
 		t.Fatalf("failed to keep the current document after :edit: %q", a.message)
 	}
 	check(p3, "dee\n", 0)

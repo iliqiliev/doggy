@@ -6,11 +6,12 @@ import os
 import signal
 import subprocess
 import tempfile
+import unittest
 from contextlib import suppress
 from functools import partial
 from glob import glob
 
-from kitty.constants import kitty_exe
+from kitty.constants import is_windows, kitty_exe
 
 from .base import BaseTest
 
@@ -826,6 +827,7 @@ os._exit(0)
 """
 
 
+@unittest.skipIf(is_windows, 'Domains are not supported on Windows')
 class TestDomains(BaseTest):
     def run_script(self, script, **extra_env):
         # The daemon can still be removing its files when the script ends

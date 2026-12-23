@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,9 @@ import (
 var _ = fmt.Print
 
 func TestSSHCommandForDomain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("domains are not supported on Windows")
+	}
 	conf := t.TempDir()
 	t.Setenv("KITTY_CONFIG_DIRECTORY", conf)
 	set_conf := func(text string) {

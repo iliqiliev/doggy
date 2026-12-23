@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,9 @@ func TestParseManURL(t *testing.T) {
 // A program that formats pages as man does, for the tests
 func fake_man(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake man is a shell script, Windows has no man")
+	}
 	program := filepath.Join(t.TempDir(), "man")
 	script := `#!/bin/sh
 if [ "$#" = 1 ]; then set -- "" "$1"; fi
@@ -246,6 +250,9 @@ func (self *manual_timers) fire(t *testing.T) {
 //
 //kitty:race
 func TestManReflow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake man is a shell script, Windows has no man")
+	}
 	t.Setenv("MANWIDTH", "")
 	program := filepath.Join(t.TempDir(), "man")
 	script := "#!/bin/sh\necho w01 w02 w03 w04 w05 w06 w07 w08 w09 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 | fmt -w \"$MANWIDTH\"\n"

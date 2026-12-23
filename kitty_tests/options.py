@@ -136,8 +136,9 @@ class TestConfParsing(BaseTest):
         for key in ('transparent_background_colors', 'background_image', 'background_image_layout', 'background_tint'):
             self.assertIn(key, keys)
         # a file name that is a glob, which, not escaped, would match another file
-        image = os.path.join(self.tdir, 'a[1]*.png')
-        for name in (image, os.path.join(self.tdir, 'a1x.png')):
+        # (* cannot be in file names on Windows)
+        image = os.path.join(self.tdir, 'a[1].png' if is_windows else 'a[1]*.png')
+        for name in (image, os.path.join(self.tdir, 'a1.png' if is_windows else 'a1x.png')):
             open(name, 'wb').close()
         opts = defaults._replace(
             color20=None,
@@ -196,7 +197,8 @@ class TestConfParsing(BaseTest):
                 self.ae((opts.background_image, opts.background_image_layout, opts.background_tint), ((stored, '/b.png'), 'scaled', 0.5))
                 with open(stored, 'rb') as f:
                     self.ae(f.read(), b'png1')
-                self.ae(stat.S_IMODE(os.stat(stored).st_mode), 0o600)
+                if not is_windows:  # which has no such permissions
+                    self.ae(stat.S_IMODE(os.stat(stored).st_mode), 0o600)
                 change(stored, stored, b'png2')
                 with open(stored, 'rb') as f:
                     self.ae(f.read(), b'png2')

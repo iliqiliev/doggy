@@ -357,8 +357,10 @@ class LaunchWrapperTest(BaseTest):
             return ans
 
         boss = SimpleNamespace(encryption_public_key='key', listening_on='', window_id_map={})
-        for target, num_fds in ((child_module.fast_data_types, 6), (Child, 0)):
-            name = 'spawn' if num_fds else 'prepare_command'
+        # On Windows only the pipe for stdin is opened, the child gets no pty
+        spawn, spawn_fds = ('spawn_in_conpty', 2) if is_windows else ('spawn', 6)
+        for target, num_fds in ((child_module.fast_data_types, spawn_fds), (Child, 0)):
+            name = spawn if num_fds else 'prepare_command'
             del opened[:]
             c = Child(['/bin/prog'], '/', stdin=b'data')
             with (

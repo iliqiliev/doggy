@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/kovidgoyal/kitty"
-	"golang.org/x/sys/unix"
+	"github.com/kovidgoyal/kitty/tools/tty"
 )
 
 func TestUnicodePlaceholderPlace(t *testing.T) {
@@ -59,7 +59,7 @@ func TestUnicodePlaceholderPlace(t *testing.T) {
 func TestPlaceCursorWithOversizedImage(t *testing.T) {
 	orig_opts, orig_place, orig_screen_size := opts, place, screen_size
 	defer func() { opts, place, screen_size = orig_opts, orig_place, orig_screen_size }()
-	screen_size = &unix.Winsize{Col: 80, Row: 24, Xpixel: 805, Ypixel: 480}
+	screen_size = &tty.Winsize{Col: 80, Row: 24, Xpixel: 805, Ypixel: 480}
 	for _, c := range []struct {
 		align                              string
 		left, place_width, width, expected int

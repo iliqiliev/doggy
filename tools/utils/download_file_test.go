@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -61,7 +62,8 @@ func TestDownloadToFile(t *testing.T) {
 		if entries, rerr := os.ReadDir(dir); rerr != nil || len(entries) != 1 {
 			t.Fatalf("Temporary files were left behind: %v error: %v", entries, rerr)
 		}
-		if s, rerr := os.Stat(dest); rerr != nil || s.Mode().Perm() != 0o700 {
+		// Windows has only a read-only attribute, no permissions
+		if s, rerr := os.Stat(dest); rerr != nil || (runtime.GOOS != "windows" && s.Mode().Perm() != 0o700) {
 			t.Fatalf("The permissions were not preserved: %v error: %v", s, rerr)
 		}
 		return string(data), err

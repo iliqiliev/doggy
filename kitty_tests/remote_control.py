@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import unittest
 from types import MethodType
 from typing import Any, cast
 from unittest.mock import Mock, patch
@@ -1431,15 +1432,20 @@ cm = ChildMonitor(lambda *a: None, None)
 r, w = os.pipe()
 cm.set_wakeup_fd(w)
 cm.start()
-p = subprocess.Popen(['/bin/sh', '-c', 'exit 3'])
 deadline = time.monotonic() + 10
-while True:
-    try:
-        os.kill(p.pid, 0)
-    except ProcessLookupError:
-        break  # reaped by the I/O thread
-    assert time.monotonic() < deadline, 'not reaped'
-    time.sleep(0.001)
+if os.name == 'nt':
+    # Nothing reaps it there, the handle to it that p keeps tells its exit code
+    p = subprocess.Popen(['cmd', '/c', 'exit 3'])
+    p.wait()
+else:
+    p = subprocess.Popen(['/bin/sh', '-c', 'exit 3'])
+    while True:
+        try:
+            os.kill(p.pid, 0)
+        except ProcessLookupError:
+            break  # reaped by the I/O thread
+        assert time.monotonic() < deadline, 'not reaped'
+        time.sleep(0.001)
 monitor_pid(p.pid)
 while not deaths:
     report_reaped_pids()
@@ -1461,12 +1467,14 @@ class TestTalkThread(BaseTest):
         self.assertIn('ok', p.stdout, p.stderr)
         return p.stderr
 
+    @unittest.skipIf(is_windows, 'Domains are not supported on Windows')
     def test_domain_connection(self):
         self.assertIn('Invalid message size', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_CONNECTION_MESSAGES))
 
     def test_monitor_pid_of_exited_process(self):
         self.run_script(MONITOR_EXITED_PROCESS)
 
+    @unittest.skipIf(is_windows, 'Domains are not supported on Windows')
     def test_domain_windows(self):
         self.assertEqual('', self.run_script(DOMAIN_CONNECTION_PRELUDE + DOMAIN_WINDOWS))
 

@@ -590,14 +590,14 @@ class TestSessions(BaseTest):
         self.ae(found, [[('local:d', 'g'), ('!', ''), ('', ''), ('local:d', 'g')], [('local:d', 'g'), ('local:d', 'g')]])
         self.ae(domains_in('domain local: mail\nnew_os_window\nlayout tall'), [('local:', 'mail'), ('', '')])
         (session,) = parse_session('cd /tmp\ndomain local:', opts)
-        self.ae(cast(LaunchSpec, session.tabs[0].windows[0].launch_spec).opts.cwd, '/tmp')
+        self.ae(cast(LaunchSpec, session.tabs[0].windows[0].launch_spec).opts.cwd, native_path('/tmp'))
         # paths are not those of the other computer
         (session,) = parse_session('cd /tmp\ndomain "ssh://h/x -p 1"\nlaunch\nlaunch --cwd=dir', opts)
         specs = [cast(LaunchSpec, w.launch_spec).opts for w in session.tabs[0].windows]
         self.ae([(s.domain, s.cwd) for s in specs], [('ssh://h/x -p 1', None), ('ssh://h/x -p 1', 'dir')])
         # these are run on this computer
         (session,) = parse_session('cd /tmp\ndomain ssh://h\nlaunch --type=background', opts)
-        self.ae(session.tabs[0].windows[0].launch_spec.opts.cwd, '/tmp')
+        self.ae(session.tabs[0].windows[0].launch_spec.opts.cwd, native_path('/tmp'))
         for bad in ('unknown', '.', 'local: a b', 'ssh:'):
             with self.assertRaises(ValueError, msg=bad):
                 domains_in(f'domain {bad}\nlaunch')
@@ -689,7 +689,7 @@ class TestSessions(BaseTest):
                 pid_for_cwd=pid_for_cwd,
                 cwd='/initial/cwd',
                 current_cwd=root_cwd if has_root_cwd else None,
-                cmdline_of_pid=lambda pid: ['/bin/sleep', '600'],
+                cmdline_of_pid=lambda pid: [native_path('/bin/sleep'), '600'],
                 get_foreground_cwd=lambda oldest=False: root_cwd if root_in_fg else fg_cwd,
             )
             w = SimpleNamespace(
@@ -711,7 +711,7 @@ class TestSessions(BaseTest):
         for use_foreground_process in (False, True):
             ser_opts = default_save_as_session_opts()
             ser_opts.use_foreground_process = use_foreground_process
-            fg_cmd: list[str] | str = ['/bin/sleep', '600'] if use_foreground_process else ''
+            fg_cmd: list[str] | str = [native_path('/bin/sleep'), '600'] if use_foreground_process else ''
             for window_kw, expected_cwd, expected_startup_cmd in (
                 # shell at its prompt
                 ({'at_prompt': True, 'root_in_fg': True}, reported_cwd, ''),

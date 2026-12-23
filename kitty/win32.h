@@ -20,6 +20,11 @@ bool win32_read_shared_memory(const char *name, size_t offset, size_t sz, size_t
 
 // Plays a sound file, or the default beep of Windows when path is NULL, without waiting
 void win32_play_sound(const char *path);
+// Encodes a key event as in the win32-input-mode of ConPTY, as the fields of
+// the KEY_EVENT_RECORD of the Windows console: CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _
+// The state of the modifiers is that of the key event being processed.
+// Returns the number of bytes written to output.
+int win32_encode_key_event(unsigned vk, unsigned scancode, bool extended, unsigned utf16_unit, bool down, unsigned repeat, char *output, size_t sz);
 
 // Event loops {{{
 // The event loops of kitty wait in poll() for file descriptors. On Windows

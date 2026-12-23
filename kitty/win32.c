@@ -80,6 +80,22 @@ win32_read_shared_memory(const char *name, size_t offset, size_t sz, size_t max_
     return ok;
 }
 
+int
+win32_encode_key_event(unsigned vk, unsigned scancode, bool extended, unsigned utf16_unit, bool down, unsigned repeat, char *output, size_t sz) {
+    unsigned state = extended ? ENHANCED_KEY : 0;
+#define S(key, flag) \
+    if (GetKeyState(key) & 0x8000) state |= flag;
+    S(VK_RMENU, RIGHT_ALT_PRESSED) S(VK_LMENU, LEFT_ALT_PRESSED) S(VK_RCONTROL, RIGHT_CTRL_PRESSED) S(VK_LCONTROL, LEFT_CTRL_PRESSED);
+    S(VK_SHIFT, SHIFT_PRESSED);
+#undef S
+#define T(key, flag) \
+    if (GetKeyState(key) & 1) state |= flag;
+    T(VK_NUMLOCK, NUMLOCK_ON) T(VK_SCROLL, SCROLLLOCK_ON) T(VK_CAPITAL, CAPSLOCK_ON);
+#undef T
+    const int n = snprintf(output, sz, "\x1b[%u;%u;%u;%u;%u;%u_", vk, scancode, utf16_unit, down ? 1 : 0, state, repeat ? repeat : 1);
+    return n > 0 && (size_t)n < sz ? n : 0;
+}
+
 void
 win32_play_sound(const char *path) {
     WCHAR wpath[MAX_PATH * 2];

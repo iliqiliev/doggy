@@ -117,3 +117,7 @@
 
 // Handle Ctrl-C/Ctrl-Z mode
 #define HANDLE_TERMIOS_SIGNALS (19997 << 5)
+
+// Windows only: report keys as the KEY_EVENT_RECORDs of the Windows console,
+// used by ConPTY, see win32_encode_key_event()
+#define WIN32_INPUT_MODE (9001 << 5)

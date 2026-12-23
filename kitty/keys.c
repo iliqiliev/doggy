@@ -16,6 +16,9 @@ extern PyTypeObject Screen_Type;
 #if !defined(__APPLE__) && !defined(_WIN32)
 #include <xkbcommon/xkbcommon.h>
 #endif
+#ifdef _WIN32
+#include "win32.h"
+#endif
 
 // python KeyEvent object {{{
 typedef struct {
@@ -223,6 +226,91 @@ encode_key_for_screen(Screen *screen, const GLFWkeyevent *ev, bool is_user_input
     return ans;
 }
 
+#ifdef _WIN32
+// win32-input-mode {{{
+// The virtual key codes of Windows, which are native_key on Windows
+enum { VK_BACK_ = 0x08, VK_TAB_ = 0x09, VK_RETURN_ = 0x0d, VK_ESCAPE_ = 0x1b };
+
+static size_t
+utf8_to_utf16(const char *text, uint16_t *output, size_t capacity) {
+    size_t n = 0;
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p && n + 2 <= capacity) {
+        uint32_t cp;
+        unsigned extra;
+        if (*p < 0x80) cp = *p, extra = 0;
+        else if ((*p & 0xe0) == 0xc0) cp = *p & 0x1f, extra = 1;
+        else if ((*p & 0xf0) == 0xe0) cp = *p & 0x0f, extra = 2;
+        else cp = *p & 0x07, extra = 3;
+        p++;
+        for (; extra && (*p & 0xc0) == 0x80; extra--) cp = (cp << 6) | (*p++ & 0x3f);
+        if (extra) continue; // truncated sequence
+        if (cp > 0xffff) {
+            cp -= 0x10000;
+            output[n++] = 0xd800 + (cp >> 10);
+            output[n++] = 0xdc00 + (cp & 0x3ff);
+        } else output[n++] = cp;
+    }
+    return n;
+}
+
+// The character the Windows console reports for a key event, for keys that produce no text
+static unsigned
+console_char_for_key(const GLFWkeyevent *ev) {
+    const bool ctrl = ev->mods & GLFW_MOD_CONTROL, alt = ev->mods & GLFW_MOD_ALT;
+    switch (ev->native_key) {
+        case VK_BACK_: return ctrl ? 0x7f : 0x08;
+        case VK_TAB_: return '\t';
+        case VK_RETURN_: return ctrl ? '\n' : '\r';
+        case VK_ESCAPE_: return 0x1b;
+    }
+    if (ctrl && !alt) {
+        if ('a' <= ev->key && ev->key <= 'z') return ev->key - 'a' + 1;
+        switch (ev->key) {
+            case '[': return 0x1b;
+            case '\\': return 0x1c;
+            case ']': return 0x1d;
+            case ' ': return 0;
+        }
+    }
+    return 0;
+}
+
+static void
+write_win32_key_event(id_type window_id, unsigned vk, unsigned scancode, bool extended, unsigned ch, bool down, unsigned repeat) {
+    char buf[64];
+    const int n = win32_encode_key_event(vk, scancode, extended, ch, down, repeat, buf, sizeof(buf));
+    if (n > 0) schedule_write_to_child(window_id, 1, buf, n);
+}
+
+// Sends a key event as the Windows console would report it, the program asked for this with
+// mode 9001, which ConPTY does, to get keys with all their details, including releases
+static void
+send_win32_key_to_child(id_type window_id, const GLFWkeyevent *ev) {
+    // native_key_id is the scancode, with 0x100 for extended keys, plus one
+    const unsigned scancode = ev->native_key_id ? (ev->native_key_id - 1) & 0xff : 0;
+    const bool extended = ev->native_key_id && ((ev->native_key_id - 1) & 0x100);
+    const bool down = ev->action != GLFW_RELEASE;
+    uint16_t units[32];
+    size_t n = ev->text && ev->text[0] ? utf8_to_utf16(ev->text, units, arraysz(units)) : 0;
+    if (!n) units[n++] = console_char_for_key(ev);
+    for (size_t i = 0; i < n; i++) write_win32_key_event(window_id, ev->native_key, scancode, extended, units[i], down, 1);
+    debug("sent key to child as win32 input (window_id: %llu): vk: 0x%x scancode: 0x%x char: 0x%x down: %d\n", window_id, ev->native_key, scancode, units[0], down);
+}
+
+// Text, such as from an input method, as key events with no key
+static void
+send_win32_text_to_child(id_type window_id, const char *text) {
+    uint16_t units[256];
+    const size_t n = utf8_to_utf16(text, units, arraysz(units));
+    for (size_t i = 0; i < n; i++) {
+        write_win32_key_event(window_id, 0, 0, false, units[i], true, 1);
+        write_win32_key_event(window_id, 0, 0, false, units[i], false, 1);
+    }
+}
+// }}}
+#endif
+
 static void
 send_key_to_child(id_type window_id, Screen *screen, const GLFWkeyevent *ev) {
     const int action = ev->action;
@@ -236,6 +324,12 @@ send_key_to_child(id_type window_id, Screen *screen, const GLFWkeyevent *ev) {
     if ((screen->scrolled_by || screen->pixel_scroll_offset_y != 0) && action == GLFW_PRESS && !is_no_action_key(key, native_key)) {
         screen_history_scroll(screen, SCROLL_FULL, false); // scroll back to bottom
     }
+#ifdef _WIN32
+    if (screen->modes.mWIN32_INPUT_MODE) {
+        send_win32_key_to_child(window_id, ev);
+        return;
+    }
+#endif
     char encoded_key[KEY_BUFFER_SIZE] = {0};
     KeyEventReport report;
     int size = encode_key_for_screen(screen, ev, true, &report, encoded_key);
@@ -344,7 +438,11 @@ on_key_input(const GLFWkeyevent *ev) {
             return;
         case GLFW_IME_COMMIT_TEXT:
             if (*text) {
-                schedule_write_to_child(w->id, 1, text, strlen(text));
+#ifdef _WIN32
+                if (screen->modes.mWIN32_INPUT_MODE) send_win32_text_to_child(w->id, text);
+                else
+#endif
+                    schedule_write_to_child(w->id, 1, text, strlen(text));
                 debug("committed pre-edit text: %s sent to child as text.\n", text);
             } else debug("committed pre-edit text: (null)\n");
             screen_update_overlay_text(screen, NULL, -1);

@@ -4726,6 +4726,9 @@ set_mode_from_const(Screen *self, unsigned int mode, bool val) {
         SIMPLE_MODE(FOCUS_TRACKING)
         SIMPLE_MODE(COLOR_PREFERENCE_NOTIFICATION)
         SIMPLE_MODE(HANDLE_TERMIOS_SIGNALS)
+#ifdef _WIN32
+        SIMPLE_MODE(WIN32_INPUT_MODE)
+#endif
         MOUSE_MODE(MOUSE_BUTTON_TRACKING, mouse_tracking_mode, BUTTON_MODE)
         MOUSE_MODE(MOUSE_MOTION_TRACKING, mouse_tracking_mode, MOTION_MODE)
         MOUSE_MODE(MOUSE_MOVE_TRACKING, mouse_tracking_mode, ANY_MODE)
@@ -6269,6 +6272,9 @@ report_mode_status(Screen *self, unsigned int which, bool private) {
         KNOWN_MODE(PASTE_EVENTS);
         KNOWN_MODE(DETAILED_MOUSE_EVENTS);
         KNOWN_MODE(IME_INPUT);
+#ifdef _WIN32
+        KNOWN_MODE(WIN32_INPUT_MODE);
+#endif
 #undef KNOWN_MODE
         case IME_OPEN_CLOSE: ans = self->modes.mIME_INPUT ? 1 : 2; break;
         case ALTERNATE_SCREEN: ans = self->linebuf == self->alt_linebuf ? 1 : 2; break;

@@ -64,12 +64,20 @@ var relevant_kitty_opts = sync.OnceValue(func() KittyOpts {
 	return read_relevant_kitty_opts()
 })
 
+// The shell to use when no other can be found
+func fallback_shell() string {
+	if runtime.GOOS == "windows" {
+		return utils.DefaultWindowsShell()
+	}
+	return "/bin/sh"
+}
+
 func get_shell_from_kitty_conf() (shell string) {
 	shell = relevant_kitty_opts().Shell
 	if shell == "." {
 		s, e := utils.LoginShellForCurrentUser()
 		if e != nil {
-			shell = "/bin/sh"
+			shell = fallback_shell()
 		} else {
 			shell = s
 		}
@@ -80,15 +88,20 @@ func get_shell_from_kitty_conf() (shell string) {
 func find_shell_parent_process() string {
 	var p *process.Process
 	var err error
+	// The chain of parents can loop: on Windows the idle process is its own
+	// parent, and the parent of a process can be a newer one that reused the
+	// pid of the exited real parent
+	seen := utils.NewSet[int32]()
 	for {
 		if p == nil {
 			p, err = process.NewProcess(int32(os.Getppid()))
 		} else {
 			p, err = p.Parent()
 		}
-		if err != nil {
+		if err != nil || p.Pid <= 0 || seen.Has(p.Pid) {
 			return ""
 		}
+		seen.Add(p.Pid)
 		if cmdline, err := p.CmdlineSlice(); err == nil && len(cmdline) > 0 {
 			exe := get_shell_name(filepath.Base(cmdline[0]))
 			if shell_integration.IsSupportedShell(exe) {
@@ -113,7 +126,7 @@ func ResolveShell(shell string) []string {
 	}
 	exe := utils.FindExe(shell_cmd[0])
 	if utils.Access(exe, utils.X_OK) != nil {
-		shell_cmd = []string{"/bin/sh"}
+		shell_cmd = []string{fallback_shell()}
 	}
 	return shell_cmd
 }

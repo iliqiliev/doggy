@@ -124,9 +124,22 @@ var dscl_user_database = sync.OnceValue(func() map[string]PasswdEntry {
 
 })
 
+// The shell users get by default on Windows, which has no login shells: the
+// one in SHELL, or the command interpreter, as in kitty/constants.py
+func DefaultWindowsShell() string {
+	for _, name := range []string{"SHELL", "ComSpec"} {
+		if ans := os.Getenv(name); ans != "" {
+			return ans
+		}
+	}
+	return "cmd.exe"
+}
+
 func LoginShellForUser(u *user.User) (ans string, err error) {
 	var db map[string]PasswdEntry
 	switch runtime.GOOS {
+	case "windows":
+		return DefaultWindowsShell(), nil
 	case "darwin":
 		db = dscl_user_database()
 		err = dscl_error

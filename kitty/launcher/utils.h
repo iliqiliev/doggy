@@ -261,32 +261,33 @@ get_config_dir(char *output, size_t outputsz) {
     q = getenv("XDG_CONFIG_HOME");
     check_and_ret(q);
     check_and_ret("~/.config");
-#ifdef _WIN32
-    // XDG_CONFIG_DIRS is not used as its separator is part of paths with drive
-    // letters. The directory in ~/.config is used only if it has kitty.conf,
-    // as on Windows, configuration belongs in APPDATA.
-    q = getenv("APPDATA");
-    if (!q || !q[0]) q = "~/AppData/Roaming";
-    expand(q, buf2, sizeof(buf2));
-    safe_snprintf(output, outputsz, "%s\\kitty", buf2);
-    return makedirs(output, 0755);
-#endif
 #ifdef __APPLE__
     check_and_ret("~/Library/Preferences");
+#endif
+#ifdef _WIN32
+    // The XDG directories are used on Windows too. As : is part of paths with
+    // drive letters, XDG_CONFIG_DIRS is separated by ; as PATH is.
+#define CONFIG_DIRS_SEP ";"
+#define PATH_SEP "\\"
+#else
+#define CONFIG_DIRS_SEP ":"
+#define PATH_SEP "/"
 #endif
     q = getenv("XDG_CONFIG_DIRS");
     if (q && q[0]) {
         safe_snprintf(buf2, sizeof(buf2), "%s", q);
-        char *s, *token = strtok_r(buf2, ":", &s);
+        char *s, *token = strtok_r(buf2, CONFIG_DIRS_SEP, &s);
         while (token) {
             check_and_ret(token);
-            token = strtok_r(NULL, ":", &s);
+            token = strtok_r(NULL, CONFIG_DIRS_SEP, &s);
         }
     }
     q = getenv("XDG_CONFIG_HOME");
     if (!q || !q[0]) q = "~/.config";
     expand(q, buf2, sizeof(buf2));
-    safe_snprintf(output, outputsz, "%s/kitty", buf2);
+    safe_snprintf(output, outputsz, "%s" PATH_SEP "kitty", buf2);
+#undef CONFIG_DIRS_SEP
+#undef PATH_SEP
     if (makedirs(output, 0755)) return true;
     return false;
 #undef expand

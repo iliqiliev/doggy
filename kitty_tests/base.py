@@ -2,7 +2,6 @@
 # License: GPL v3 Copyright: 2016, Kovid Goyal <kovid at kovidgoyal.net>
 
 import codecs
-import fcntl
 import io
 import json
 import os
@@ -12,7 +11,6 @@ import shutil
 import signal
 import struct
 import sys
-import termios
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
@@ -50,6 +48,10 @@ from kitty.types import MouseEvent
 from kitty.window import da1, decode_cmdline, process_remote_print, process_title_from_child
 
 from . import is_ci
+
+if sys.platform != 'win32':  # for the PTY of the tests that use one
+    import fcntl
+    import termios
 
 
 def parse_bytes(screen, data, dump_callback=None):

@@ -71,6 +71,65 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     return Py_BuildValue("li", (long)pid, pty_fd);
 }
 
+// The ConPTY of a child, for the tests, which have no ChildMonitor to do its I/O {{{
+static PyObject *
+win32_pty_read_py(PyObject *self UNUSED, PyObject *args) {
+    int fd;
+    if (!PyArg_ParseTuple(args, "i", &fd)) return NULL;
+    char buf[65536];
+    ssize_t n;
+    Py_BEGIN_ALLOW_THREADS;
+    n = win32_pipe_read(fd, buf, sizeof(buf));
+    Py_END_ALLOW_THREADS;
+    if (n < 0) {
+        if (errno == EAGAIN) Py_RETURN_NONE;
+        return PyErr_SetFromErrno(PyExc_OSError);
+    }
+    return PyBytes_FromStringAndSize(buf, n);
+}
+
+static PyObject *
+win32_pty_write_py(PyObject *self UNUSED, PyObject *args) {
+    int fd;
+    const char *data;
+    Py_ssize_t sz;
+    if (!PyArg_ParseTuple(args, "iy#", &fd, &data, &sz)) return NULL;
+    ssize_t n;
+    Py_BEGIN_ALLOW_THREADS;
+    n = win32_pipe_write(fd, data, sz);
+    Py_END_ALLOW_THREADS;
+    if (n < 0) {
+        if (errno == EAGAIN) return PyLong_FromLong(0);
+        return PyErr_SetFromErrno(PyExc_OSError);
+    }
+    return PyLong_FromSsize_t(n);
+}
+
+static PyObject *
+win32_pty_resize_py(PyObject *self UNUSED, PyObject *args) {
+    int fd;
+    unsigned int cols, rows;
+    if (!PyArg_ParseTuple(args, "iII", &fd, &cols, &rows)) return NULL;
+    if (!win32_pty_resize(fd, cols, rows)) return PyErr_Format(PyExc_OSError, "%s", win32_last_error_message());
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+win32_pty_close_py(PyObject *self UNUSED, PyObject *args) {
+    int fd;
+    if (!PyArg_ParseTuple(args, "i", &fd)) return NULL;
+    int ret;
+    Py_BEGIN_ALLOW_THREADS;
+    ret = win32_pipe_close(fd);
+    Py_END_ALLOW_THREADS;
+    if (ret != 0) {
+        errno = EBADF;
+        return PyErr_SetFromErrno(PyExc_OSError);
+    }
+    Py_RETURN_NONE;
+}
+// }}}
+
 static PyObject *
 win32_descendants_py(PyObject *self UNUSED, PyObject *pid_) {
     const unsigned long pid = PyLong_AsUnsignedLong(pid_);
@@ -187,6 +246,15 @@ static PyMethodDef module_methods[] = {
      "win32_reap_child() -> (pid, wait_status)\n\n"
      "As os.waitpid(-1, os.WNOHANG) for the children started by spawn_in_conpty(), only after the ChildMonitor has stopped,\n"
      "as it reaps them while it runs."},
+    {"win32_pty_read", (PyCFunction)win32_pty_read_py, METH_VARARGS,
+     "win32_pty_read(pty_fd) -> bytes\n\nRead the output of the ConPTY of a child started by spawn_in_conpty(), when it is not run by a ChildMonitor.\n"
+     "Returns None when there is none yet, and an empty bytes object when the ConPTY was closed."},
+    {"win32_pty_write", (PyCFunction)win32_pty_write_py, METH_VARARGS,
+     "win32_pty_write(pty_fd, data) -> number of bytes written\n\nWrite to the ConPTY of a child started by spawn_in_conpty(), when it is not run by a ChildMonitor."},
+    {"win32_pty_resize", (PyCFunction)win32_pty_resize_py, METH_VARARGS,
+     "win32_pty_resize(pty_fd, cols, rows) -> None\n\nResize the ConPTY of a child started by spawn_in_conpty()."},
+    {"win32_pty_close", (PyCFunction)win32_pty_close_py, METH_VARARGS,
+     "win32_pty_close(pty_fd) -> None\n\nClose the ConPTY of a child started by spawn_in_conpty(), when it is not run by a ChildMonitor."},
     {"spawn_in_conpty", (PyCFunction)spawn_in_conpty, METH_VARARGS,
      "spawn_in_conpty(exe, cwd, argv, env, cols, rows, stdin_handle=0, extra_handle=0) -> (pid, pty_fd)\n\n"
      "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor.\n"

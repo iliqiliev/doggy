@@ -49,9 +49,12 @@ from kitty.window import da1, decode_cmdline, process_remote_print, process_titl
 
 from . import is_ci
 
-if sys.platform != 'win32':  # for the PTY of the tests that use one
+is_windows = sys.platform == 'win32'
+if not is_windows:  # for the PTY of the tests that use one
     import fcntl
     import termios
+# The children of the PTYs on Windows that have exited, see PTY.reap_child()
+win32_exited_children: dict[int, int] = {}
 
 
 def parse_bytes(screen, data, dump_callback=None):
@@ -1255,6 +1258,10 @@ class PTY:
         self.cell_width = cell_width
         self.cell_height = cell_height
         if argv is None:
+            if is_windows:
+                import unittest
+
+                raise unittest.SkipTest('Windows has no pty without a child, as ConPTY is not a terminal device')
             from kitty.child import openpty
 
             self.master_fd, self.slave_fd = openpty()
@@ -1263,7 +1270,8 @@ class PTY:
             self.child_pid, self.master_fd = self.spawn_child(argv, rows, columns, cwd, env, stdin_fd)
         if stdin_fd is not None:
             os.close(stdin_fd)
-        os.set_blocking(self.master_fd, False)
+        if not is_windows:  # where master_fd is an id for kitty's own I/O on ConPTY
+            os.set_blocking(self.master_fd, False)
         self.set_window_size(rows=rows, columns=columns)
         self.needs_da1 = needs_da1
         self.callbacks = Callbacks(self)
@@ -1277,6 +1285,8 @@ class PTY:
         # spawn() does all the child setup in C using only async-signal-safe
         # functions. The window size is set before spawning so that the child
         # sees the correct size from the start.
+        if is_windows:
+            return self.spawn_child_in_conpty(argv, rows, columns, cwd, env, stdin_fd)
         from kitty.child import openpty
         from kitty.constants import kitten_exe
         from kitty.fast_data_types import spawn
@@ -1319,6 +1329,19 @@ class PTY:
             os.close(slave)
         return pid, master
 
+    def spawn_child_in_conpty(self, argv, rows, columns, cwd, env, stdin_fd):
+        import msvcrt
+
+        from kitty.fast_data_types import spawn_in_conpty
+
+        env = dict(os.environ if env is None else env)
+        stdin_handle = 0
+        if stdin_fd is not None:
+            stdin_handle = msvcrt.get_osfhandle(stdin_fd)
+            os.set_handle_inheritable(stdin_handle, True)
+        return spawn_in_conpty(
+            None, cwd or os.getcwd(), tuple(argv), tuple(f'{k}={v}' for k, v in env.items()), columns, rows, stdin_handle)
+
     def reset_termios_state(self):
         if s := getattr(self, 'initial_termios_state', None):
             termios.tcsetattr(self.master_fd, termios.TCSANOW, s)
@@ -1339,6 +1362,8 @@ class PTY:
         self.__del__()
 
     def __del__(self):
+        if is_windows:
+            return self.close_conpty()
         if hasattr(self, 'master_fd'):
             os.close(self.master_fd)
             del self.master_fd
@@ -1358,6 +1383,21 @@ class PTY:
                 os.waitpid(self.child_pid, 0)
                 self.child_waited_for = True
 
+    def close_conpty(self):
+        if hasattr(self, 'master_fd'):
+            from kitty.fast_data_types import win32_pty_close
+
+            # Closing ConPTY ends the programs in it
+            win32_pty_close(self.master_fd)
+            del self.master_fd
+        if getattr(self, 'child_pid', 0) > 0 and not self.child_waited_for:
+            st = time.monotonic()
+            while time.monotonic() - st < 2 and self.reap_child() is None:
+                time.sleep(0.02)
+            if self.reap_child() is None:
+                os.kill(self.child_pid, 9)  # TerminateProcess()
+            self.child_waited_for = True
+
     def write_to_child(self, data, flush=False):
         if isinstance(data, str):
             data = data.encode('utf-8')
@@ -1376,6 +1416,8 @@ class PTY:
         self.write_to_child(cmd + '\r', flush=flush)
 
     def process_input_from_child(self, timeout=10):
+        if is_windows:
+            return self.process_input_from_conpty(timeout)
         rd, wd, _ = select.select([self.master_fd], [self.master_fd] if self.write_buf else [], [], max(0, timeout))
         if wd:
             n = os.write(self.master_fd, self.write_buf)
@@ -1390,6 +1432,28 @@ class PTY:
                 print('c -> t:', data)
             parse_bytes(self.screen, data)
         return bytes_read
+
+    def process_input_from_conpty(self, timeout):
+        # ConPTY cannot be waited for without a ChildMonitor, its output is polled
+        from kitty.fast_data_types import win32_pty_read, win32_pty_write
+
+        if self.write_buf:
+            n = win32_pty_write(self.master_fd, self.write_buf)
+            self.write_buf = self.write_buf[n:]
+        end = time.monotonic() + max(0, timeout)
+        while (data := win32_pty_read(self.master_fd)) is None:
+            if time.monotonic() >= end:
+                return 0
+            time.sleep(0.005)
+        if not data:
+            import errno
+
+            raise OSError(errno.EIO, 'ConPTY was closed')
+        self.received_bytes += data
+        if self.log_data_flow:
+            print('c -> t:', data)
+        parse_bytes(self.screen, data)
+        return len(data)
 
     def wait_till(self, q, timeout=10, timeout_msg=None):
         end_time = time.monotonic() + timeout
@@ -1411,7 +1475,15 @@ class PTY:
     def reap_child(self):
         """Reap the child if it has exited, without blocking. Returns the wait
         status of the child or None if it is still running."""
-        if self.child_exit_status is None and not self.child_waited_for:
+        if is_windows and self.child_exit_status is None and not self.child_waited_for:
+            from kitty.fast_data_types import win32_reap_child
+
+            while (r := win32_reap_child())[0]:
+                win32_exited_children[r[0]] = r[1]
+            if (status := win32_exited_children.pop(self.child_pid, None)) is not None:
+                self.child_waited_for = True
+                self.child_exit_status = status
+        elif self.child_exit_status is None and not self.child_waited_for:
             si_pid, status = os.waitpid(self.child_pid, os.WNOHANG)
             if si_pid == self.child_pid:
                 # The child has been reaped, calling waitpid() on it again
@@ -1428,8 +1500,9 @@ class PTY:
                 with suppress(OSError):
                     while self.process_input_from_child(timeout=0):
                         pass
-                if os.WIFSIGNALED(status):
-                    sig = os.WTERMSIG(status)
+                # Windows has no os.WIFSIGNALED(), its children exit with wait statuses too
+                if 0 < (status & 0x7F) < 0x7F:
+                    sig = status & 0x7F
                     try:
                         signame = signal.Signals(sig).name
                     except ValueError:
@@ -1437,7 +1510,7 @@ class PTY:
                     raise AssertionError(
                         f'Child was killed by signal: {signame} after sending {len(self.received_bytes)} bytes. {self.screen_contents_for_error()}'
                     )
-                ec = os.waitstatus_to_exitcode(status)
+                ec = (status >> 8) & 0xFF
                 if require_exit_code is not None and ec != require_exit_code:
                     raise AssertionError(f'Child exited with exit status: {status} code: {ec} != {require_exit_code}. {self.screen_contents_for_error()}')
                 return status
@@ -1448,7 +1521,11 @@ class PTY:
     def set_window_size(self, rows=25, columns=80, send_signal=True):
         if hasattr(self, 'screen'):
             self.screen.resize(rows, columns)
-        if send_signal:
+        if send_signal and is_windows:
+            from kitty.fast_data_types import win32_pty_resize
+
+            win32_pty_resize(self.master_fd, columns, rows)
+        elif send_signal:
             x_pixels = columns * self.cell_width
             y_pixels = rows * self.cell_height
             s = struct.pack('HHHH', rows, columns, x_pixels, y_pixels)

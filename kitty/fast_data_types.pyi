@@ -1073,6 +1073,18 @@ def win32_process_info(pid: int) -> tuple[str | None, str | None, list[str] | No
 def win32_unix_send(path: str, data: bytes) -> None:
     pass
 
+def win32_pty_read(pty_fd: int) -> bytes | None:
+    pass
+
+def win32_pty_write(pty_fd: int, data: bytes) -> int:
+    pass
+
+def win32_pty_resize(pty_fd: int, cols: int, rows: int) -> None:
+    pass
+
+def win32_pty_close(pty_fd: int) -> None:
+    pass
+
 def win32_reap_child() -> tuple[int, int]:
     pass
 

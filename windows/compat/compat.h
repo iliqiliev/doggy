@@ -34,6 +34,20 @@ int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
 int mkostemp(char *name_template, int flags);
 void explicit_bzero(void *s, size_t n);
+
+// Symbolic links of Windows are not seen as such: lstat() is stat() and
+// readlink() fails with EINVAL, as for a file that is not a link
+#include <sys/stat.h>
+#define lstat(path, st) stat(path, st)
+#ifndef S_ISLNK
+#define S_ISLNK(m) 0
+#endif
+ssize_t readlink(const char *path, char *buf, size_t sz);
+// For struct dirent, which has no d_type on Windows
+#define DT_UNKNOWN 0
+#define DT_DIR 4
+#define DT_REG 8
+#define DT_LNK 10
 char *strndup(const char *s, size_t n);
 char *stpcpy(char *dest, const char *src);
 void *memmem(const void *haystack, size_t hlen, const void *needle, size_t nlen);

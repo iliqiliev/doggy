@@ -47,7 +47,7 @@ fi
 # gpu/vulkan is not included as only the OpenGL driver is being ported
 for f in kitty/*.c gpu/*.c gpu/opengl/*.c 3rdparty/ringbuf/ringbuf.c; do
     case $f in
-        */macos_process_info.c | */egl.c | */glx.c | */systemd.c | */utmp.c) ;; # not used on Windows
+        */macos_process_info.c | */egl.c | */glx.c | */systemd.c | */utmp.c | */desktop.c) ;; # not used on Windows
         *) [[ -f $f ]] && check "$f" ;;
     esac
 done | sort | tee "$logs/summary.txt"

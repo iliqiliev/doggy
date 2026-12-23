@@ -1097,7 +1097,11 @@ drop_send_dir_listing(Window *w, const char *path) {
     while ((de = readdir(dir)) != NULL) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
 
+#ifdef _WIN32
+        unsigned char dtype = DT_UNKNOWN;
+#else
         unsigned char dtype = de->d_type;
+#endif
         if (dtype == DT_UNKNOWN) {
             /* Fall back to lstat when d_type is unavailable */
             char full[PATH_MAX];
@@ -2337,6 +2341,27 @@ uniqify_dir_entries_for_case_insensitive_fs(DragRemoteItem *children, size_t cou
 // freed memory. abrt() is redefined here to return false instead of void; it is
 // restored to its void form after subdir_data_for_drag().
 #undef abrt
+#ifdef _WIN32
+// The items of a remote drag are written through directory fds, which the C
+// runtime of Windows does not have. ensure_base_dir_for_drag() fails on
+// Windows, so that no remote drag gets this far.
+static int
+safe_openat(int dirfd UNUSED, const char *path UNUSED, int flags UNUSED, int mode UNUSED) {
+    errno = ENOTSUP;
+    return -1;
+}
+static int
+mkdirat(int dirfd UNUSED, const char *path UNUSED, int mode UNUSED) {
+    errno = ENOTSUP;
+    return -1;
+}
+static int
+symlinkat(const char *target UNUSED, int dirfd UNUSED, const char *path UNUSED) {
+    errno = ENOTSUP;
+    return -1;
+}
+#endif
+
 #define abrt(code, details)            \
     {                                  \
         cancel_drag(w, code, details); \
@@ -2459,6 +2484,10 @@ add_payload(Window *w, DragRemoteItem *ri, bool has_more, const uint8_t *payload
 
 static int
 ensure_base_dir_for_drag(Window *w) {
+#ifdef _WIN32
+    (void)w;
+    return ENOTSUP;
+#endif
     if (!ds.base_dir_for_remote_items) {
         int fd;
         ds.base_dir_for_remote_items = mktempdir_in_cache("dnd-drag-", &fd);

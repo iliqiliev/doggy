@@ -995,7 +995,9 @@ PyInit_fast_data_types(void) {
 #else
     if (!init_freetype_library(m)) return NULL;
     if (!init_fontconfig_library(m)) return NULL;
+#ifndef _WIN32 // sounds and startup notification of Linux desktops
     if (!init_desktop(m)) return NULL;
+#endif
     if (!init_freetype_render_ui_text(m)) return NULL;
 #endif
     if (!init_fonts(m)) return NULL;

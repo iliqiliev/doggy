@@ -92,6 +92,13 @@ explicit_bzero(void *s, size_t n) {
 }
 
 // Files {{{
+ssize_t
+readlink(const char *path, char *buf, size_t sz) {
+    (void)path; (void)buf; (void)sz;
+    errno = EINVAL;
+    return -1;
+}
+
 int
 mkostemp(char *name_template, int flags) {
     const size_t len = strlen(name_template);

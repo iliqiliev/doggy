@@ -129,6 +129,37 @@ main(void) {
     arc4random_buf(r1, 16);
     arc4random_buf(r2, 16);
     check(memcmp(r1, r2, 16) != 0);
+    // Symbolic links, which need developer mode or the right to create them
+    struct stat st;
+    fd = open("compat-test-target", O_CREAT | O_WRONLY, 0600);
+    check(fd > -1 && write(fd, "target", 6) == 6);
+    close(fd);
+    check(lstat("compat-test-target", &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 6);
+    check(readlink("compat-test-target", buf, sizeof(buf)) == -1 && errno == EINVAL);
+    if (CreateSymbolicLinkA("compat-test-link", "compat-test-target", SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        check(lstat("compat-test-link", &st) == 0 && S_ISLNK(st.st_mode) && st.st_size == 18);
+        check(stat("compat-test-link", &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 6);
+        memset(buf, 0, sizeof(buf));
+        check(readlink("compat-test-link", buf, sizeof(buf)) == 18 && strcmp(buf, "compat-test-target") == 0);
+        check(readlink("compat-test-link", buf, 4) == 4);
+        check(open("compat-test-link", O_RDONLY | O_NOFOLLOW) == -1 && errno == ELOOP);
+        fd = open("compat-test-link", O_RDONLY);
+        check(fd > -1 && read(fd, buf, 6) == 6 && memcmp(buf, "target", 6) == 0);
+        close(fd);
+        fd = open("compat-test-target", O_RDONLY | O_NOFOLLOW);
+        check(fd > -1);
+        close(fd);
+        unlink("compat-test-link");
+        check(CreateSymbolicLinkA("compat-test-link", "sub\\dangling", SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
+        memset(buf, 0, sizeof(buf));
+        check(lstat("compat-test-link", &st) == 0 && S_ISLNK(st.st_mode));
+        check(stat("compat-test-link", &st) == -1 && errno == ENOENT);
+        check(readlink("compat-test-link", buf, sizeof(buf)) == 12 && strcmp(buf, "sub/dangling") == 0);
+        unlink("compat-test-link");
+    } else printf("Skipped the tests of symbolic links, which cannot be created\n");
+    check(lstat("compat-test-no-such-file", &st) == -1 && errno == ENOENT);
+    unlink("compat-test-target");
+
     printf(failures ? "%d checks failed\n" : "compat: all checks passed\n", failures);
     return failures ? 1 : 0;
 }

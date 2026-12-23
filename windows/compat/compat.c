@@ -10,6 +10,7 @@
 #include "sys/mman.h"
 #include <windows.h>
 #include <bcrypt.h>
+#include <winioctl.h>
 #include <io.h>
 #include <stdarg.h>
 
@@ -106,6 +107,35 @@ set_binary_mode(void) {
     _set_fmode(_O_BINARY);
 }
 
+static WCHAR *
+utf8_to_wide(const char *path) {
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (n <= 0) {
+        set_errno_from_last_error();
+        return NULL;
+    }
+    WCHAR *ans = malloc(n * sizeof(WCHAR));
+    if (!ans) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, ans, n);
+    return ans;
+}
+
+static bool
+is_link_tag(DWORD tag) {
+    return tag == IO_REPARSE_TAG_SYMLINK || tag == IO_REPARSE_TAG_MOUNT_POINT;
+}
+
+// Whether the file of h, opened with FILE_FLAG_OPEN_REPARSE_POINT, is a symbolic link or junction
+static bool
+handle_is_link(HANDLE h) {
+    FILE_ATTRIBUTE_TAG_INFO info;
+    if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &info, sizeof(info))) return false;
+    return (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && is_link_tag(info.ReparseTag);
+}
+
 int
 compat_open(const char *path, int flags, ...) {
     int mode = 0;
@@ -115,14 +145,8 @@ compat_open(const char *path, int flags, ...) {
         mode = va_arg(ap, int);
         va_end(ap);
     }
-    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
-    if (n <= 0) return set_errno_from_last_error();
-    WCHAR *wpath = malloc(n * sizeof(WCHAR));
-    if (!wpath) {
-        errno = ENOMEM;
-        return -1;
-    }
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, n);
+    WCHAR *wpath = utf8_to_wide(path);
+    if (!wpath) return -1;
     DWORD access = 0, disposition, attrs = FILE_ATTRIBUTE_NORMAL;
     switch (flags & (_O_RDONLY | _O_WRONLY | _O_RDWR)) {
         case _O_WRONLY: access = GENERIC_WRITE; break;
@@ -141,7 +165,21 @@ compat_open(const char *path, int flags, ...) {
         access |= DELETE;
     }
     SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .bInheritHandle = !(flags & _O_NOINHERIT)};
-    HANDLE h = CreateFileW(wpath, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, disposition, attrs, NULL);
+    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE h = CreateFileW(wpath, access, share, &sa, disposition, attrs | ((flags & O_NOFOLLOW) ? FILE_FLAG_OPEN_REPARSE_POINT : 0), NULL);
+    if (h != INVALID_HANDLE_VALUE && (flags & O_NOFOLLOW)) {
+        FILE_ATTRIBUTE_TAG_INFO info;
+        if (GetFileInformationByHandleEx(h, FileAttributeTagInfo, &info, sizeof(info)) && (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            CloseHandle(h);
+            if (is_link_tag(info.ReparseTag)) {
+                free(wpath);
+                errno = ELOOP;
+                return -1;
+            }
+            // Other reparse points, such as the files of OneDrive, are opened as usual
+            h = CreateFileW(wpath, access, share, &sa, disposition, attrs, NULL);
+        }
+    }
     free(wpath);
     if (h == INVALID_HANDLE_VALUE) return set_errno_from_last_error();
     const int fd = _open_osfhandle((intptr_t)h, flags & (_O_APPEND | _O_RDONLY | _O_TEXT));
@@ -154,11 +192,167 @@ compat_open(const char *path, int flags, ...) {
     return fd;
 }
 
+static HANDLE
+open_link(const char *path) {
+    WCHAR *wpath = utf8_to_wide(path);
+    if (!wpath) return INVALID_HANDLE_VALUE;
+    HANDLE h = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) set_errno_from_last_error();
+    free(wpath);
+    return h;
+}
+
+// The REPARSE_DATA_BUFFER of the DDK
+typedef struct {
+    ULONG tag;
+    USHORT data_length, reserved;
+    USHORT substitute_name_offset, substitute_name_length, print_name_offset, print_name_length;
+    union {
+        struct {
+            ULONG flags;
+            WCHAR path_buffer[1];
+        } symlink;
+        struct {
+            WCHAR path_buffer[1];
+        } mount_point;
+    };
+} ReparseData;
+
+// The target of the link of h in UTF-8 with / as the separator, or -1 with errno set
+static ssize_t
+link_target_into(HANDLE h, char *buf, size_t sz, char *data, char *utf8);
+
+static ssize_t
+link_target(HANDLE h, char *buf, size_t sz) {
+    char *data = malloc(MAXIMUM_REPARSE_DATA_BUFFER_SIZE * 3);
+    if (!data) {
+        errno = ENOMEM;
+        return -1;
+    }
+    const ssize_t ans = link_target_into(h, buf, sz, data, data + MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+    const int saved_errno = errno;
+    free(data);
+    errno = saved_errno;
+    return ans;
+}
+
+static ssize_t
+link_target_into(HANDLE h, char *buf, size_t sz, char *data, char *utf8) {
+    DWORD n = 0;
+    if (!DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, data, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, &n, NULL)) {
+        if (GetLastError() == ERROR_NOT_A_REPARSE_POINT) {
+            errno = EINVAL;
+            return -1;
+        }
+        return set_errno_from_last_error();
+    }
+    const ReparseData *rd = (const ReparseData *)data;
+    const WCHAR *names;
+    if (rd->tag == IO_REPARSE_TAG_SYMLINK) names = rd->symlink.path_buffer;
+    else if (rd->tag == IO_REPARSE_TAG_MOUNT_POINT) names = rd->mount_point.path_buffer;
+    else {
+        errno = EINVAL;
+        return -1;
+    }
+    // The print name is the target as given when creating the link, the
+    // substitute name is in the NT namespace: \??\C:\x
+    const WCHAR *name = names + rd->print_name_offset / sizeof(WCHAR);
+    int len = rd->print_name_length / sizeof(WCHAR);
+    if (!len) {
+        name = names + rd->substitute_name_offset / sizeof(WCHAR);
+        len = rd->substitute_name_length / sizeof(WCHAR);
+        if (len >= 4 && name[0] == L'\\' && name[1] == L'?' && name[2] == L'?' && name[3] == L'\\') {
+            name += 4;
+            len -= 4;
+        }
+    }
+    if ((const char *)(name + len) > data + n) {
+        errno = EIO;
+        return -1;
+    }
+    const int ulen = len ? WideCharToMultiByte(CP_UTF8, 0, name, len, utf8, MAXIMUM_REPARSE_DATA_BUFFER_SIZE * 2, NULL, NULL) : 0;
+    if (len && ulen <= 0) return set_errno_from_last_error();
+    for (int i = 0; i < ulen; i++)
+        if (utf8[i] == '\\') utf8[i] = '/';
+    const size_t ans = (size_t)ulen < sz ? (size_t)ulen : sz;
+    if (buf) memcpy(buf, utf8, ans);
+    return buf ? (ssize_t)ans : ulen;
+}
+
 ssize_t
 readlink(const char *path, char *buf, size_t sz) {
-    (void)path; (void)buf; (void)sz;
-    errno = EINVAL;
-    return -1;
+    HANDLE h = open_link(path);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    const ssize_t ans = link_target(h, buf, sz);
+    const int saved_errno = errno;
+    CloseHandle(h);
+    errno = saved_errno;
+    return ans;
+}
+
+static time_t
+filetime_to_unix(FILETIME ft) {
+    const uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return (time_t)(t / 10000000ULL) - 11644473600LL;
+}
+
+int
+compat_lstat(const char *path, struct stat *st) {
+    HANDLE h = open_link(path);
+    if (h != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (handle_is_link(h) && GetFileInformationByHandle(h, &info)) {
+            // As POSIX does for links: the size is that of the target, the
+            // permissions are all allowed
+            const ssize_t size = link_target(h, NULL, 0);
+            CloseHandle(h);
+            memset(st, 0, sizeof(*st));
+            st->st_mode = S_IFLNK | 0777;
+            st->st_nlink = 1;
+            st->st_size = size > 0 ? size : 0;
+            st->st_mtime = filetime_to_unix(info.ftLastWriteTime);
+            st->st_atime = filetime_to_unix(info.ftLastAccessTime);
+            st->st_ctime = filetime_to_unix(info.ftCreationTime);
+            return 0;
+        }
+        CloseHandle(h);
+    }
+    return (stat)(path, st);
+}
+
+static void
+fill_stat(const BY_HANDLE_FILE_INFORMATION *info, struct stat *st) {
+    memset(st, 0, sizeof(*st));
+    const bool is_dir = info->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+    // As the C runtime does: permissions are from the read-only attribute
+    st->st_mode = (is_dir ? S_IFDIR | 0555 : S_IFREG | 0444) | ((info->dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0 : 0222);
+    st->st_nlink = info->nNumberOfLinks;
+    st->st_size = is_dir ? 0 : (off_t)(((uint64_t)info->nFileSizeHigh << 32) | info->nFileSizeLow);
+    st->st_mtime = filetime_to_unix(info->ftLastWriteTime);
+    st->st_atime = filetime_to_unix(info->ftLastAccessTime);
+    st->st_ctime = filetime_to_unix(info->ftCreationTime);
+}
+
+int
+compat_stat(const char *path, struct stat *st) {
+    HANDLE h = open_link(path);
+    if (h == INVALID_HANDLE_VALUE) return (stat)(path, st);
+    const bool is_link = handle_is_link(h);
+    CloseHandle(h);
+    if (!is_link) return (stat)(path, st);
+    WCHAR *wpath = utf8_to_wide(path);
+    if (!wpath) return -1;
+    h = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(wpath);
+    if (h == INVALID_HANDLE_VALUE) return set_errno_from_last_error();
+    BY_HANDLE_FILE_INFORMATION info;
+    const bool ok = GetFileInformationByHandle(h, &info);
+    if (!ok) set_errno_from_last_error();
+    CloseHandle(h);
+    if (!ok) return -1;
+    fill_stat(&info, st);
+    return 0;
 }
 
 int

@@ -24,7 +24,9 @@
 // open() in the C runtime translates line endings unless told not to
 #define O_CLOEXEC (_O_NOINHERIT | _O_BINARY)
 #define O_NONBLOCK 0
-#define O_NOFOLLOW 0
+// Honored by open(): symbolic links and junctions are not followed, open()
+// fails with ELOOP for them. A bit the C runtime does not use.
+#define O_NOFOLLOW 0x10000000
 #define O_DIRECTORY 0
 
 typedef unsigned int uid_t;
@@ -35,13 +37,20 @@ int unsetenv(const char *name);
 int mkostemp(char *name_template, int flags);
 void explicit_bzero(void *s, size_t n);
 
-// Symbolic links of Windows are not seen as such: lstat() is stat() and
-// readlink() fails with EINVAL, as for a file that is not a link
+// Symbolic links and junctions of Windows are symbolic links for lstat() and
+// readlink(). readlink() gives their targets with / as the separator, since
+// they are sent to programs that may be on other systems.
 #include <sys/stat.h>
-#define lstat(path, st) stat(path, st)
-#ifndef S_ISLNK
-#define S_ISLNK(m) 0
+#ifndef S_IFLNK
+#define S_IFLNK 0xA000
 #endif
+#undef S_ISLNK
+#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
+int compat_lstat(const char *path, struct stat *st);
+#define lstat(path, st) compat_lstat(path, st)
+// stat() of the C runtime describes links themselves, this one follows them
+int compat_stat(const char *path, struct stat *st);
+#define stat(path, st) compat_stat(path, st)
 ssize_t readlink(const char *path, char *buf, size_t sz);
 // For struct dirent, which has no d_type on Windows
 #define DT_UNKNOWN 0

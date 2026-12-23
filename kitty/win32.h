@@ -83,8 +83,12 @@ int win32_pipe_close(int fd);
 // the PATH of kitty. Returns the process id and the pipes to the child as
 // pty_fd, or -1 with errno set. When the child exits SIGCHLD is raised, see
 // win32_raise_signal(), and the exit is reported by win32_reap_child().
+// stdin_handle, when not NULL, is an inheritable handle that becomes the standard
+// input of the child, its output still goes to ConPTY. It is the only handle
+// the child inherits.
 pid_t win32_spawn(
-    const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, int *pty_fd);
+    const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, void *stdin_handle,
+    int *pty_fd);
 // Closes the ConPTY of a child, given its pipes, which stay open. ConPTY
 // writes the last output of the child and then the output ends. ConPTY keeps
 // running when the child exits, so this is how kitty learns of the end of

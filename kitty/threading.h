@@ -7,6 +7,7 @@
 #pragma once
 
 #include <stdio.h>
+#include <string.h>
 #include <pthread.h>
 #if defined(__FreeBSD__) || defined(__OpenBSD__)
 #define FREEBSD_SET_NAME
@@ -17,6 +18,9 @@ extern int pthread_setname_np(const char *name);
 #elif defined(FREEBSD_SET_NAME)
 // Function has a different name on FreeBSD
 void pthread_set_name_np(pthread_t tid, const char *name);
+#elif defined(_WIN32)
+// set_current_thread_name() of windows/compat sets the description of the
+// thread, which debuggers show, unlike pthread_setname_np() of winpthreads
 #else
 // Need _GNU_SOURCE for pthread_setname_np on linux and that causes other issues on systems with old glibc
 extern int pthread_setname_np(pthread_t, const char *name);
@@ -30,8 +34,11 @@ set_thread_name(const char *name) {
 #elif defined(FREEBSD_SET_NAME)
     pthread_set_name_np(pthread_self(), name);
     ret = 0;
+#elif defined(_WIN32)
+    ret = set_current_thread_name(name);
 #else
     ret = pthread_setname_np(pthread_self(), name);
 #endif
-    if (ret != 0) perror("Failed to set thread name");
+    // The pthread functions return the error, they do not set errno
+    if (ret != 0) fprintf(stderr, "Failed to set thread name: %s\n", strerror(ret));
 }

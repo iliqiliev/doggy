@@ -243,6 +243,13 @@ sysconf(int name) {
     return -1;
 }
 
+int
+set_current_thread_name(const char *name) {
+    wchar_t wname[64];
+    if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, sizeof(wname) / sizeof(wname[0]))) return EINVAL;
+    return FAILED(SetThreadDescription(GetCurrentThread(), wname)) ? EINVAL : 0;
+}
+
 void *
 mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset) {
     if (addr || !length) {

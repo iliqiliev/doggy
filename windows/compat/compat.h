@@ -69,6 +69,9 @@ typedef _locale_t locale_t;
 #define strtod_l _strtod_l
 long sysconf(int name);
 #define _SC_PAGESIZE 30
+// Sets the description of the calling thread, which debuggers show, as
+// pthread_setname_np(pthread_self(), name) does. Returns 0 or an errno.
+int set_current_thread_name(const char *name);
 
 // The signals kitty handles that Windows does not have, with their values on
 // Linux. They are not real signals, kitty delivers them to its own loops, see

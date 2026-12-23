@@ -43,7 +43,8 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     const char *exe, *cwd;
     PyObject *argv_p, *env_p;
     unsigned int cols, rows;
-    if (!PyArg_ParseTuple(args, "zzO!O!II", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows)) return NULL;
+    unsigned long long stdin_handle = 0;
+    if (!PyArg_ParseTuple(args, "zzO!O!II|K", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows, &stdin_handle)) return NULL;
     const char **argv = string_list(argv_p);
     if (!argv) return NULL;
     const char **env = string_list(env_p);
@@ -54,7 +55,7 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     int pty_fd = -1;
     pid_t pid;
     Py_BEGIN_ALLOW_THREADS;
-    pid = win32_spawn(exe, argv, cwd, env, cols, rows, &pty_fd);
+    pid = win32_spawn(exe, argv, cwd, env, cols, rows, (void *)(uintptr_t)stdin_handle, &pty_fd);
     Py_END_ALLOW_THREADS;
     free(argv);
     free(env);
@@ -64,8 +65,9 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
 
 static PyMethodDef module_methods[] = {
     {"spawn_in_conpty", (PyCFunction)spawn_in_conpty, METH_VARARGS,
-     "spawn_in_conpty(exe, cwd, argv, env, cols, rows) -> (pid, pty_fd)\n\n"
-     "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor."},
+     "spawn_in_conpty(exe, cwd, argv, env, cols, rows, stdin_handle=0) -> (pid, pty_fd)\n\n"
+     "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor.\n"
+     "stdin_handle, an inheritable handle, is the standard input of the child when not 0."},
     {NULL, NULL, 0, NULL} /* Sentinel */
 };
 

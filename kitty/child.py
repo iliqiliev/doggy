@@ -894,13 +894,29 @@ class Child(BaseChild):
         # Windows has no fork() and no ttys: the child runs in ConPTY and
         # child_fd is the id of the pipes to it, for the ChildMonitor
         self.forked = True
-        if self.stdin is not None:
-            log_error('Sending data to the STDIN of a child is not supported on Windows yet')
-            self.stdin = None
         cmd = self.prepare_command()
+        stdin, self.stdin = self.stdin, None
         # The size is set when the window is laid out, before the child is
         # told that the terminal is ready on other platforms
-        pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24)
+        if stdin is None:
+            pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24)
+        else:
+            import msvcrt
+
+            stdin_read_fd, stdin_write_fd = os.pipe()
+            try:
+                stdin_handle = msvcrt.get_osfhandle(stdin_read_fd)
+                os.set_handle_inheritable(stdin_handle, True)
+                pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, stdin_handle)
+            except BaseException:
+                os.close(stdin_write_fd)
+                raise
+            finally:
+                os.close(stdin_read_fd)
+            if isinstance(stdin, bytes):
+                fast_data_types.thread_write(stdin_write_fd, stdin)
+            else:
+                stdin.start(stdin_write_fd)
         self.pid = pid
         self.child_fd = pty_fd
         self.terminal_ready_fd = -1

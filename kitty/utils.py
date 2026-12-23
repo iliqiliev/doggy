@@ -833,9 +833,12 @@ def resolved_shell(opts: Options | None = None) -> list[str]:
         if 'HOME' not in os.environ:
             env['HOME'] = os.path.expanduser('~')
         if 'USER' not in os.environ:
-            import pwd
+            if is_windows:
+                env['USER'] = os.environ.get('USERNAME', '')
+            else:
+                import pwd
 
-            env['USER'] = pwd.getpwuid(os.geteuid()).pw_name
+                env['USER'] = pwd.getpwuid(os.geteuid()).pw_name
 
         def expand(x: str) -> str:
             return expandvars(x, env)
@@ -951,6 +954,10 @@ def is_same_executable(a: str, b: str) -> bool:
 
 @lru_cache(4)
 def read_resolved_shell_environment(shell: tuple[str, ...]) -> MappingProxyType[str, str]:
+    if is_windows:
+        # There are no login shells, every program gets the environment of
+        # the user, as kitty did
+        return MappingProxyType({})
     import subprocess
 
     cmdline = list(shell)

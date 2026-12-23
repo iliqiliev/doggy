@@ -94,7 +94,7 @@ GENERATED = ../kitty/docs_ref_map_generated.h ../kitty/launcher/cli-parser-data_
 $(GENERATED):
 	cd .. && python3 -c 'import setup; setup.build_ref_map(); setup.build_cli_parser_specs()'
 
-$(OUT)/obj/%.o: ../%.c $(wildcard ../kitty/*.h compat/*.h compat/sys/*.h) $(GENERATED) Makefile
+$(OUT)/obj/%.o: ../%.c $(wildcard ../kitty/*.h ../kitty/launcher/*.h compat/*.h compat/sys/*.h) $(GENERATED) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(KITTY_CFLAGS) $(EXTRA) -c -o $@ $<
 

@@ -18,6 +18,7 @@ package shlex
 import (
 	"fmt"
 	"github.com/kovidgoyal/kitty/tools/utils"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 )
@@ -68,6 +69,13 @@ func (self *Lexer) write_ch(ch byte) {
 }
 
 func (self *Lexer) write_escaped_ch() bool {
+	if runtime.GOOS == "windows" && (self.src_pos >= self.src_sz || self.src[self.src_pos] != '"') {
+		// Backslashes separate the parts of paths on Windows, so there a
+		// backslash only escapes a double quote, elsewhere it is an ordinary
+		// character
+		self.buf.WriteByte('\\')
+		return true
+	}
 	ch, count := utf8.DecodeRuneInString(self.src[self.src_pos:])
 	if count > 0 {
 		self.src_pos += count

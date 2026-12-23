@@ -108,6 +108,14 @@ read_ch(ShlexState *self) {
 
 static bool
 write_escape_ch(ShlexState *self) {
+#ifdef _WIN32
+    // Backslashes separate the parts of paths on Windows, so there a backslash
+    // only escapes a double quote, elsewhere it is an ordinary character
+    if (self->src_pos >= self->src_sz || self->src[self->src_pos] != '"') {
+        write_ch(self, '\\');
+        return true;
+    }
+#endif
     if (self->src_pos < self->src_sz) {
         char nch = read_ch(self);
         write_ch(self, nch);

@@ -407,8 +407,8 @@ create_pipe(HANDLE *ours, HANDLE *theirs, bool ours_reads) {
         (ours_reads ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
         1,
-        128 * 1024,
-        128 * 1024,
+        1024 * 1024,
+        1024 * 1024,
         0,
         NULL);
     if (*ours == INVALID_HANDLE_VALUE) {

@@ -102,6 +102,10 @@ class Callbacks:
 
     def write(self, data) -> None:
         self.wtcbuf += bytes(data)
+        if self.pty is not None and is_windows:
+            # ConPTY is a terminal itself, it waits for the replies to its
+            # queries, such as for the position of the cursor
+            self.pty.write_to_child(bytes(data))
 
     def notify_child_of_resize(self):
         self.num_of_resize_events += 1

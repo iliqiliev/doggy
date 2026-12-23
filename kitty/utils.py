@@ -1243,6 +1243,19 @@ def name_of_signal(num: int) -> str | None:
 
 
 def is_pid_alive(pid: int) -> bool:
+    if is_windows:
+        # os.kill() terminates the process there, whatever the signal
+        import _winapi
+
+        PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE = 0x1000, 259
+        try:
+            h = _winapi.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        except OSError as e:
+            return e.winerror != 87  # ERROR_INVALID_PARAMETER: there is no such process
+        try:
+            return _winapi.GetExitCodeProcess(h) == STILL_ACTIVE
+        finally:
+            _winapi.CloseHandle(h)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import signal
 import sys
 import weakref
 from collections import deque
@@ -3813,6 +3814,12 @@ class Window:
         """,
     )
     def signal_child(self, *signals: int) -> None:
+        if is_windows and signal.SIGINT in signals:
+            # There are no signals, os.kill() terminates the process.
+            # Ctrl+C is a console event the ConPTY sends to the processes
+            # in it when it reads ^C, as from the keyboard.
+            self.write_to_child(b'\x03')
+            signals = tuple(s for s in signals if s != signal.SIGINT)
         self.child.signal_foreground_process(*signals)
 
     @ac(

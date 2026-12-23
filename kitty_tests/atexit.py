@@ -3,16 +3,26 @@
 
 
 import os
-import select
+import queue
 import shutil
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 
-from kitty.constants import kitten_exe, kitty_exe
+from kitty.constants import is_windows, kitten_exe, kitty_exe
 from kitty.shm import SharedMemory
 
 from .base import BaseTest
+
+
+def wait_for_exit(pid: int, timeout: float = 10) -> None:
+    from kitty.utils import is_pid_alive
+
+    end = time.monotonic() + timeout
+    while is_pid_alive(pid) and time.monotonic() < end:
+        time.sleep(0.05)
 
 
 class Atexit(BaseTest):
@@ -35,8 +45,8 @@ class Atexit(BaseTest):
                     kitty_exe(),
                     '+runpy',
                     f"""\
-import subprocess
-p = subprocess.Popen(['{kitten_exe()}', '__atexit__'])
+import subprocess, sys
+p = subprocess.Popen([{kitten_exe()!r}, '__atexit__'], stdin=sys.stdin)
 print(p.pid, flush=True)
 raise SystemExit(p.wait())
 """,
@@ -44,27 +54,33 @@ raise SystemExit(p.wait())
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
             )
-            readers = [p.stdout.fileno()]
+            # A thread, as select() works only with sockets on Windows
+            lines: queue.Queue[bytes] = queue.Queue()
+
+            def reader() -> None:
+                for line in p.stdout:
+                    lines.put(line)
+                lines.put(b'')
+
+            threading.Thread(target=reader, daemon=True).start()
 
             def read():
-                r, _, _ = select.select(readers, [], [], 10)
-                if not r:
+                try:
+                    return lines.get(timeout=10).rstrip().decode()
+                except queue.Empty:
                     raise TimeoutError('Timed out waiting for read from child')
-                return p.stdout.readline().rstrip().decode()
 
             atexit_pid = int(read())
             for i in range(2):
                 with open(os.path.join(self.tdir, str(i)), 'w') as f:
                     p.stdin.write(f'unlink {f.name}\n'.encode())
                     p.stdin.flush()
-                select.select(readers, [], [], 10)
                 self.ae(read(), str(i + 1))
             sdir = os.path.join(self.tdir, 'd')
             os.mkdir(sdir)
             p.stdin.write(f'rmtree {sdir}\n'.encode())
             p.stdin.flush()
             open(os.path.join(sdir, 'f'), 'w').close()
-            select.select(readers, [], [], 10)
             self.ae(read(), str(i + 2))
             shm = SharedMemory(size=64)
             shm.write(b'1' * 64)
@@ -74,12 +90,13 @@ raise SystemExit(p.wait())
             self.ae(read(), str(i + 3))
 
             self.assertTrue(os.listdir(self.tdir))
-            shm2 = SharedMemory(shm.name)
-            self.ae(shm2.read()[:64], b'1' * 64)
+            with SharedMemory(shm.name) as shm2:
+                self.ae(shm2.read()[:64], b'1' * 64)
 
-            # Ensure child is ignoring signals
-            os.kill(atexit_pid, signal.SIGINT)
-            os.kill(atexit_pid, signal.SIGTERM)
+            if not is_windows:  # where os.kill() terminates processes
+                # Ensure child is ignoring signals
+                os.kill(atexit_pid, signal.SIGINT)
+                os.kill(atexit_pid, signal.SIGTERM)
             if action == 'close':
                 p.stdin.close()
             elif action == 'terminate':
@@ -89,14 +106,20 @@ raise SystemExit(p.wait())
             p.wait(10)
             if action != 'close':
                 p.stdin.close()
-            select.select(readers, [], [], 10)
             self.assertFalse(read())
             p.stdout.close()
+            if is_windows:
+                # Not a child of this process, wait for it to clean up and exit
+                wait_for_exit(atexit_pid)
             self.assertFalse(os.listdir(self.tdir))
             try:
                 os.waitpid(atexit_pid, 0)
-            except ChildProcessError:
+            except (ChildProcessError, OSError):
                 pass
+            if is_windows:
+                # Shared memory exists there while a handle to it is open
+                shm.close()
+                shm.unlink()
             self.assertRaises(FileNotFoundError, lambda: SharedMemory(shm.name))
 
         r('close')

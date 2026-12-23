@@ -351,7 +351,7 @@ reopen_to_null(const char *mode, FILE *stream) {
     }
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(KITTY_CONSOLE_LAUNCHER)
 // kitty.exe is a GUI program, so that no console window is created for it.
 // When run from a console, use that console for output such as from --version
 // or errors, unless the output is redirected.
@@ -651,7 +651,7 @@ main(int argc_, char *argv_[], char *envp[]) {
         being_tested = true;
         memmove(argv_ + 1, argv_ + 2, (--argc_ - 1) * sizeof(argv_[0]));
     }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(KITTY_CONSOLE_LAUNCHER)
     attach_to_parent_console();
 #endif
     if (!ensure_working_stdio()) return 1;

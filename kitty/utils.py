@@ -1365,6 +1365,37 @@ def adapt_subprocess_to_windows() -> None:
 
     subprocess.Popen.__init__ = init  # type: ignore[method-assign]
 
+    # Windows cannot replace a process with another, the exec functions of
+    # Python start a new process and exit, so the shell kitty was run from
+    # goes on while the new process runs. Instead, the program is run with
+    # the console and standard handles of kitty and kitty exits with its exit
+    # code once it ends, as kitten does. The exec functions of os, such as
+    # execlp(), all call execv() or execve().
+    def run_and_exit(path: str, args: Sequence[str], env: Mapping[str, str] | None = None) -> NoReturn:
+        import signal
+
+        cmd = [os.fsdecode(x) for x in args]
+        if not cmd:
+            raise ValueError('argv must not be empty')
+        for f in (sys.stdout, sys.stderr):
+            with suppress(Exception):
+                f.flush()
+        # Ctrl+C goes to all the processes on the console, the program handles it
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        # The standard handles are given, as Windows gives children of GUI
+        # programs, such as kitty.exe, new ones otherwise
+        p = subprocess.Popen(cmd, executable=os.fsdecode(path), env=None if env is None else dict(env), stdin=0, stdout=1, stderr=2)
+        os._exit(p.wait())
+
+    def execv(path: str, args: Sequence[str]) -> NoReturn:
+        run_and_exit(path, args)
+
+    def execve(path: str, args: Sequence[str], env: Mapping[str, str]) -> NoReturn:
+        run_and_exit(path, args, env)
+
+    os.execv = execv  # type: ignore[assignment]
+    os.execve = execve  # type: ignore[assignment]
+
 
 # Open files so that they are not inherited by child processes
 O_CLOEXEC: int = getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOINHERIT', 0)

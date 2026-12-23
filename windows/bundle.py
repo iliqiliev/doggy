@@ -6,6 +6,7 @@
 # build/windows/sysroot, in the layout of kitty's Linux packages:
 #
 #   bin/kitty.exe            the launcher, with the DLLs it and the modules need
+#   bin/kitty.com            the same as a console program, for use in shells
 #   bin/kitty-slangc.exe     the shader compiler, with the DLLs of shader-slang
 #   bin/kitten.exe           kitten, if it was built, see build-kitten.py
 #   lib/python3.x/           the standard library of Python
@@ -85,7 +86,7 @@ def main() -> None:
     if os.path.isdir(os.path.join(build, 'mesa')):
         shutil.copytree(os.path.join(build, 'mesa'), os.path.join(libdir, 'kitty', 'mesa'))
     # Executables
-    exes = [os.path.join(build, 'kitty.exe'), os.path.join(build, 'kitty', 'launcher', 'kitty-slangc.exe')]
+    exes = [os.path.join(build, x) for x in ('kitty.exe', 'kitty.com')] + [os.path.join(build, 'kitty', 'launcher', 'kitty-slangc.exe')]
     for x in exes:
         shutil.copy2(x, bindir)
     for x in SLANG_DLLS:

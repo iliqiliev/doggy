@@ -129,8 +129,10 @@ fast_data_types: $(OUT)/kitty/fast_data_types.pyd
 
 # The launcher, which runs kitty's Python code from ../lib/kitty, the layout of
 # kitty's Linux packages. Python finds its standard library in ../lib/python3.x
-# from the location of the executable. It is a GUI program, so that no console
-# window is created for it, see attach_to_parent_console().
+# from the location of the executable. kitty.exe is a GUI program, so that no
+# console window is created for it, see attach_to_parent_console(). kitty.com is
+# the same as a console program, which shells wait for, run for kitty typed in a
+# shell, as .com comes before .exe in PATHEXT.
 LAUNCHER_SOURCES = $(addprefix ../kitty/launcher/,main.c single-instance.c cmdline.c)
 $(OUT)/kitty.ico: make-icon.py ../logo/kitty.png ../logo/kitty-128.png
 	python3 make-icon.py $@ ../logo/kitty.png ../logo/kitty-128.png
@@ -138,12 +140,18 @@ $(OUT)/kitty.ico: make-icon.py ../logo/kitty.png ../logo/kitty-128.png
 $(OUT)/kitty.res.o: kitty.rc utf8.manifest $(OUT)/kitty.ico
 	x86_64-w64-mingw32-windres -O coff -I$(OUT) -o $@ kitty.rc
 
-$(OUT)/kitty.exe: $(LAUNCHER_SOURCES) $(wildcard ../kitty/launcher/*.h) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(GENERATED) Makefile
-	$(CC) $(KITTY_CFLAGS) -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
+LAUNCHER_BUILD = $(CC) $(KITTY_CFLAGS) -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
 		-DKITTY_VERSION='"$(subst $(space),.,$(KITTY_VERSION))"' -DKITTY_LIB_PATH='"../lib/kitty"' \
-		-mwindows -o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt
+		-o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt
+LAUNCHER_DEPS = $(LAUNCHER_SOURCES) $(wildcard ../kitty/launcher/*.h) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(GENERATED) Makefile
 
-launcher: $(OUT)/kitty.exe
+$(OUT)/kitty.exe: $(LAUNCHER_DEPS)
+	$(LAUNCHER_BUILD) -mwindows
+
+$(OUT)/kitty.com: $(LAUNCHER_DEPS)
+	$(LAUNCHER_BUILD) -mconsole -DKITTY_CONSOLE_LAUNCHER
+
+launcher: $(OUT)/kitty.exe $(OUT)/kitty.com
 
 # kitty-slangc, which compiles kitty's shaders, with the DLLs of shader-slang
 # from python3 windows/fetch-deps.py slang next to it. The slang API is COM

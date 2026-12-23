@@ -96,7 +96,7 @@ def kitten_exe() -> str:
 
 @run_once
 def kitten_available() -> bool:
-    # TODO: kitten is not yet built for Windows, until it is, the features that need it are not available there
+    # On Windows kitten is built on its own, see windows/build-kitten.py, kitty works without it
     return not is_windows or os.path.exists(kitten_exe())
 
 

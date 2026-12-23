@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -34,17 +35,38 @@ func Which(cmd string, paths ...string) string {
 		}
 		paths = strings.Split(path, string(os.PathListSeparator))
 	}
+	names := exe_names(cmd)
 	for _, dir := range paths {
-		q := filepath.Join(dir, cmd)
-		if Access(q, X_OK) == nil {
-			s, err := os.Stat(q)
-			if err == nil && !s.IsDir() {
-				return q
+		for _, name := range names {
+			q := filepath.Join(dir, name)
+			if Access(q, X_OK) == nil {
+				s, err := os.Stat(q)
+				if err == nil && !s.IsDir() {
+					return q
+				}
 			}
 		}
-
 	}
 	return ""
+}
+
+// The names of the files that running cmd can run: on Windows, as there,
+// when cmd has no extension, cmd with each of the extensions in PATHEXT
+func exe_names(cmd string) []string {
+	if runtime.GOOS != "windows" || filepath.Ext(cmd) != "" {
+		return []string{cmd}
+	}
+	exts := os.Getenv("PATHEXT")
+	if exts == "" {
+		exts = ".COM;.EXE;.BAT;.CMD"
+	}
+	ans := []string{}
+	for ext := range strings.SplitSeq(exts, ";") {
+		if ext = strings.TrimSpace(ext); ext != "" {
+			ans = append(ans, cmd+strings.ToLower(ext))
+		}
+	}
+	return ans
 }
 
 func FindExe(name string) string {

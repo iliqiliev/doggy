@@ -235,7 +235,12 @@ func get_arcname(loc, dest, home string) (arcname string) {
 		arcname = filepath.Clean(loc)
 		if ra, err := filepath.Rel(home, arcname); err == nil && filepath.IsLocal(ra) {
 			arcname = ra
+		} else {
+			// The remote has no drives, a path on one is put at its root
+			arcname = arcname[len(filepath.VolumeName(arcname)):]
 		}
+		// The names in the archive are paths on the remote
+		arcname = filepath.ToSlash(arcname)
 	}
 	prefix := "home/"
 	if strings.HasPrefix(arcname, "/") {

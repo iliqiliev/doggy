@@ -10,6 +10,7 @@ import (
 	shm "github.com/kovidgoyal/go-shm/v3"
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/tools/themes"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -19,7 +20,6 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -148,7 +148,7 @@ func TestSSHTarfile(t *testing.T) {
 	}
 	for _, x := range []string{"kitty", "kitten"} {
 		p := filepath.Join(tdir, "home", cd.host_opts.Remote_dir, "kitty", "bin", x)
-		if err = unix.Access(p, unix.X_OK); err != nil {
+		if err = utils.Access(p, utils.X_OK); err != nil {
 			t.Fatalf("Cannot execute %s with error: %s", x, err)
 		}
 	}

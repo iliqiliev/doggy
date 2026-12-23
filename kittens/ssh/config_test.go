@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,25 @@ func TestSSHCopyArcnames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if actual := get_arcname(tc.loc, tc.dest, tc.home); actual != tc.expected {
+				t.Fatalf("Incorrect arcname: %q != %q", actual, tc.expected)
+			}
+		})
+	}
+}
+
+func TestSSHCopyArcnamesWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows paths")
+	}
+	for _, tc := range []struct {
+		name, loc, home, expected string
+	}{
+		{"inside home", `C:\Users\alice\.config\app`, `C:\Users\alice`, "home/.config/app"},
+		{"other drive", `D:\data\config`, `C:\Users\alice`, "root/data/config"},
+		{"network share", `\\server\share\config`, `C:\Users\alice`, "root/config"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if actual := get_arcname(tc.loc, "", tc.home); actual != tc.expected {
 				t.Fatalf("Incorrect arcname: %q != %q", actual, tc.expected)
 			}
 		})

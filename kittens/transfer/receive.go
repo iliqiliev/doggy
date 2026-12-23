@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kovidgoyal/kitty"
@@ -27,8 +28,6 @@ import (
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/humanize"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
-
-	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -105,7 +104,7 @@ var create_staging_file = func(size int64) (*os.File, error) {
 // but only if that cannot affect any other file.
 func new_filesystem_file(path string, expected_size int64) (*filesystem_file, error) {
 	if s, err := os.Stat(path); err == nil && s.IsDir() {
-		return nil, &fs.PathError{Op: "open", Path: path, Err: unix.EISDIR}
+		return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.EISDIR}
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".kitty-transfer-")
 	if err == nil {
@@ -114,18 +113,16 @@ func new_filesystem_file(path string, expected_size int64) (*filesystem_file, er
 	if !errors.Is(err, fs.ErrPermission) {
 		return nil, err
 	}
-	var st unix.Stat_t
-	if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 {
+	st, serr := lstat_status(path)
+	if serr != nil || !st.is_regular || st.nlink != 1 {
 		return nil, err
 	}
-	// O_NONBLOCK prevents hanging if path is replaced by a FIFO after the
-	// check above, it has no effect on regular files.
-	dest_file, err := os.OpenFile(path, os.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	dest_file, err := open_for_writing_nofollow(path)
 	if err != nil {
 		return nil, err
 	}
 	ans := &filesystem_file{dest: path, dest_file: dest_file}
-	if opened, cerr := ans.check_destination_unchanged(); cerr != nil || opened.Dev != st.Dev || opened.Ino != st.Ino {
+	if opened, cerr := ans.check_destination_unchanged(); cerr != nil || opened.id != st.id {
 		_ = dest_file.Close() // the check failure is the error to report
 		if cerr == nil {
 			cerr = &fs.PathError{Op: "open", Path: path, Err: errors.New("the file was changed by another process")}
@@ -146,15 +143,15 @@ func new_filesystem_file(path string, expected_size int64) (*filesystem_file, er
 // Check that the opened destination is still a regular file with a single
 // link at dest, so that writing to it cannot affect any other file. Returns
 // the status of the opened destination.
-func (ff *filesystem_file) check_destination_unchanged() (opened unix.Stat_t, err error) {
-	var current unix.Stat_t
-	if err = unix.Fstat(int(ff.dest_file.Fd()), &opened); err != nil {
+func (ff *filesystem_file) check_destination_unchanged() (opened file_status, err error) {
+	var current file_status
+	if opened, err = fstat_status(ff.dest_file); err != nil {
 		return
 	}
-	if err = unix.Lstat(ff.dest, &current); err != nil {
+	if current, err = lstat_status(ff.dest); err != nil {
 		return
 	}
-	if opened.Mode&unix.S_IFMT != unix.S_IFREG || opened.Nlink != 1 || current.Dev != opened.Dev || current.Ino != opened.Ino {
+	if !opened.is_regular || opened.nlink != 1 || current.id != opened.id {
 		err = &fs.PathError{Op: "open", Path: ff.dest, Err: errors.New("the file was changed by another process")}
 	}
 	return
@@ -177,7 +174,7 @@ func (ff *filesystem_file) copy_staged_data(size int64) (err error) {
 	if err != nil {
 		return err
 	}
-	existing_size := st.Size
+	existing_size := st.size
 	copy_range := func(start, end int64) error {
 		if _, err := ff.f.Seek(start, io.SeekStart); err != nil {
 			return err
@@ -224,10 +221,6 @@ func (ff *filesystem_file) switch_to_writing_in_place() error {
 	ff.f = ff.dest_file
 	ff.mode = write_in_place
 	return nil
-}
-
-func is_out_of_space(err error) bool {
-	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT) || errors.Is(err, unix.EFBIG)
 }
 
 func (ff *filesystem_file) close(commit bool) (err error) {
@@ -480,41 +473,6 @@ func (self *remote_file) write_data(data []byte, is_last bool) (amt_written int6
 		self.actual_file = nil
 	}
 	return
-}
-
-func syscall_mode(i os.FileMode) (o uint32) {
-	o |= uint32(i.Perm())
-	if i&os.ModeSetuid != 0 {
-		o |= unix.S_ISUID
-	}
-	if i&os.ModeSetgid != 0 {
-		o |= unix.S_ISGID
-	}
-	if i&os.ModeSticky != 0 {
-		o |= unix.S_ISVTX
-	}
-	// No mapping for Go's ModeTemporary (plan9 only).
-	return
-}
-
-func (self *remote_file) apply_metadata() {
-	t := unix.NsecToTimespec(int64(self.mtime))
-	for {
-		if err := unix.UtimesNanoAt(unix.AT_FDCWD, self.expanded_local_path, []unix.Timespec{t, t}, unix.AT_SYMLINK_NOFOLLOW); err == nil || !(errors.Is(err, unix.EINTR) || errors.Is(err, unix.EAGAIN)) {
-			break
-		}
-	}
-	if self.ftype == FileType_symlink {
-		for {
-			if err := unix.Fchmodat(unix.AT_FDCWD, self.expanded_local_path, syscall_mode(self.permissions), unix.AT_SYMLINK_NOFOLLOW); err == nil || !(errors.Is(err, unix.EINTR) || errors.Is(err, unix.EAGAIN)) {
-				break
-			}
-		}
-	} else if st, err := os.Lstat(self.expanded_local_path); err == nil && st.Mode()&fs.ModeSymlink == 0 {
-		// Dont chmod if the path has been replaced by a symlink, as chmod
-		// follows symlinks and would change the permissions of its target.
-		_ = os.Chmod(self.expanded_local_path, self.permissions)
-	}
 }
 
 func new_remote_file(opts *Options, ftc *FileTransmissionCommand, file_id uint64) (*remote_file, error) {
@@ -774,9 +732,8 @@ func check_parents(path string, created_symlinks map[inode_id]bool) error {
 	if len(created_symlinks) == 0 {
 		return nil
 	}
-	var st unix.Stat_t
 	for p, parent := path, filepath.Dir(path); parent != p; p, parent = parent, filepath.Dir(parent) {
-		if unix.Lstat(parent, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK && created_symlinks[inode_id{uint64(st.Dev), uint64(st.Ino)}] {
+		if st, err := lstat_status(parent); err == nil && st.is_symlink && created_symlinks[st.id] {
 			return fmt.Errorf("Refusing to create %s via the symbolic link %s created earlier in this transfer", path, parent)
 		}
 	}
@@ -875,11 +832,11 @@ func (self *manager) finalize_transfer() (err error) {
 			if err = utils.AtomicCreateSymlink(lt, f.expanded_local_path); err != nil {
 				return fmt.Errorf(`Failed to create symlink with error: %w`, err)
 			}
-			var st unix.Stat_t
-			if err = unix.Lstat(f.expanded_local_path, &st); err != nil {
+			st, err := lstat_status(f.expanded_local_path)
+			if err != nil {
 				return fmt.Errorf(`Failed to stat created symlink with error: %w`, err)
 			}
-			created_symlinks[inode_id{uint64(st.Dev), uint64(st.Ino)}] = true
+			created_symlinks[st.id] = true
 		}
 		// A link can replace an empty directory at the same path.
 		delete(directories, f.expanded_local_path)

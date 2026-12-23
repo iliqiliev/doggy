@@ -1941,6 +1941,8 @@ def _custom_file_candidates(name: str, ext: str, search_dirs: Iterable[str]) -> 
     name = _expand_custom_path(name)
     names = (name,) if name.endswith(ext) else (name, name + ext)
     if os.path.isabs(name):
+        # ~/name keeps its / on Windows
+        names = tuple(map(os.path.normpath, names))
         yield from names
         return
     seen: set[str] = set()

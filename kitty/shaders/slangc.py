@@ -37,9 +37,10 @@ import threading
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
+from queue import SimpleQueue
 from typing import NamedTuple
 
-from kitty.constants import kitty_slangc_exe
+from kitty.constants import is_windows, kitty_slangc_exe
 
 OP_COMPILE, OP_CRASH = 1, 2
 FLAG_EXITING = 1
@@ -135,8 +136,17 @@ class Server:
             raise failed_to_run(exe, e) from e
         assert self.proc.stdin is not None and self.proc.stdout is not None and self.proc.stderr is not None
         self.stdin, self.stdout, self.stderr = self.proc.stdin, self.proc.stdout, self.proc.stderr
-        os.set_blocking(self.stdout.fileno(), False)
-        os.set_blocking(self.stderr.fileno(), False)
+        self.stderr_lock = threading.Lock()
+        self.stderr_reader: threading.Thread | None = None
+        if is_windows:
+            # Pipes cannot be non-blocking or used with select() on Windows, so
+            # stderr is read by a thread and stdout with blocking reads, see
+            # wait_for_response(). Requests run in threads, see run_many().
+            self.stderr_reader = threading.Thread(target=self.read_stderr, daemon=True, name='kitty-slangc-stderr')
+            self.stderr_reader.start()
+        else:
+            os.set_blocking(self.stdout.fileno(), False)
+            os.set_blocking(self.stderr.fileno(), False)
         self.dead = False
         self.args: list[str] = []
         self.parser = ResponseParser()
@@ -149,7 +159,28 @@ class Server:
             raise failed_to_start(exe, handshake.stdout + handshake.stderr)
         self.version = handshake.stdout.decode('utf-8', 'replace').strip()
 
+    def read_stderr(self) -> None:
+        "Read stderr until EOF, on Windows"
+        fd = self.stderr.fileno()
+        while True:
+            try:
+                data = os.read(fd, 64 * 1024)
+            except OSError:
+                return
+            if not data:
+                return
+            with self.stderr_lock:
+                self.stray_stderr += data
+
     def wait_for_response(self) -> subprocess.CompletedProcess[bytes]:
+        if is_windows:
+            while self.result is None:
+                try:
+                    data = os.read(self.stdout.fileno(), 64 * 1024)
+                except OSError:
+                    data = b''
+                self.on_stdout_data(data)
+            return self.pop_result()
         with selectors.DefaultSelector() as sel:
             self.register(sel)
             while self.result is None:
@@ -178,7 +209,8 @@ class Server:
 
     def start(self, request: Request) -> None:
         self.args = [self.exe] + list(request.args)
-        self.stray_stderr.clear()
+        with self.stderr_lock:
+            self.stray_stderr.clear()
         data = memoryview(request.serialize())
         try:
             while data:
@@ -192,6 +224,8 @@ class Server:
 
     def drain_stderr(self) -> None:
         "Read all currently available data from stderr"
+        if self.stderr_reader is not None:
+            return  # read by its thread
         while not self.stderr.closed:
             try:
                 data = os.read(self.stderr.fileno(), 64 * 1024)
@@ -213,25 +247,36 @@ class Server:
             data = os.read(self.stdout.fileno(), 64 * 1024)
         except BlockingIOError:
             return
+        self.on_stdout_data(data)
+
+    def on_stdout_data(self, data: bytes) -> None:
         if not data:
             self.on_crash()
             return
         r = self.parser.feed(data)
         if r is not None:
-            # Anything the server wrote to stderr is in the pipe before the response
+            # Anything the server wrote to stderr is in the pipe before the
+            # response. On Windows it might not have been read by the thread
+            # reading stderr yet, slang itself writes nothing to stderr.
             self.drain_stderr()
             if r.flags & FLAG_EXITING:
                 self.dead = True
-            self.result = subprocess.CompletedProcess(self.args, r.status, r.stdout, r.stderr + bytes(self.stray_stderr))
+            with self.stderr_lock:
+                err = bytes(self.stray_stderr)
+            self.result = subprocess.CompletedProcess(self.args, r.status, r.stdout, r.stderr + err)
 
     def on_crash(self) -> None:
         self.dead = True
         # Get all the output from the crash
-        if not self.stderr.closed:
+        if self.stderr_reader is not None:
+            self.stderr_reader.join(5)
+        elif not self.stderr.closed:
             os.set_blocking(self.stderr.fileno(), True)
             self.drain_stderr()
         rc = self.proc.wait()
-        err = bytes(self.stray_stderr) + f'\nThe slang shader compiler {describe_exit(rc)}'.encode()
+        with self.stderr_lock:
+            err = bytes(self.stray_stderr)
+        err += f'\nThe slang shader compiler {describe_exit(rc)}'.encode()
         self.result = subprocess.CompletedProcess(self.args, rc if rc else 1, b'', err)
 
     def crash(self) -> subprocess.CompletedProcess[bytes]:
@@ -329,6 +374,9 @@ class Pool:
         """
         pending = deque(enumerate(requests))
         max_workers = min(max_workers or available_cpus(), len(pending))
+        if is_windows:
+            yield from self._run_many_in_threads(pending, max_workers, on_start)
+            return
         busy: dict[Server, int] = {}
         with selectors.DefaultSelector() as sel:
 
@@ -373,6 +421,52 @@ class Pool:
                     s.proc.kill()
                     s.close()
                 raise
+
+    def _run_many_in_threads(
+        self, pending: 'deque[tuple[int, Request]]', max_workers: int, on_start: Callable[[int], None] | None
+    ) -> Generator[tuple[int, subprocess.CompletedProcess[bytes]], None, None]:
+        "run_many() for Windows, where pipes cannot be used with select(), each request waits for its response in a thread"
+        done: SimpleQueue[tuple[Server, subprocess.CompletedProcess[bytes] | BaseException]] = SimpleQueue()
+        busy: dict[Server, int] = {}
+
+        def work(s: Server, req: Request) -> None:
+            try:
+                s.start(req)
+                done.put((s, s.wait_for_response()))
+            except BaseException as e:
+                done.put((s, e))
+
+        def finish() -> tuple[int, subprocess.CompletedProcess[bytes]]:
+            s, result = done.get()
+            idx = busy.pop(s)
+            if isinstance(result, BaseException):
+                s.proc.kill()
+                s.close()
+                raise result
+            self.checkin(s)
+            return idx, result
+
+        try:
+            while pending or busy:
+                while pending and len(busy) < max_workers:
+                    idx, req = pending.popleft()
+                    s = self.checkout()
+                    busy[s] = idx
+                    if on_start is not None:
+                        on_start(idx)
+                    threading.Thread(target=work, args=(s, req), daemon=True, name='kitty-slangc-request').start()
+                yield finish()
+        except GeneratorExit:
+            # Let the requests that have started complete
+            while busy:
+                with suppress(Exception):
+                    finish()
+            raise
+        except BaseException:
+            for s in busy:
+                s.proc.kill()
+                s.close()
+            raise
 
     def run(self, args: Sequence[str], input: bytes = b'', cwd: str = '') -> subprocess.CompletedProcess[bytes]:
         for _, result in self.run_many((Request(args, input, cwd),), 1):

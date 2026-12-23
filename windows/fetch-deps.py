@@ -10,6 +10,11 @@
 # OpenGL drivers, such as virtual machines. The OpenGL driver of kitty looks for
 # them in a mesa folder next to the module it is in, see load_opengl32() in
 # gpu/opengl/wgl.c, so this is the folder window-test.exe uses.
+#
+# With the argument slang, instead puts the headers of the shader-slang compiler
+# and the DLLs it needs to compile to GLSL into build/windows/slang, the same
+# version as kitty's own builds use, see bypy/sources.json. They are for
+# kitty-slangc.exe, which compiles kitty's shaders, see kitty/launcher/slangc.cpp.
 
 import hashlib
 import os
@@ -35,6 +40,11 @@ CONPTY_URL = (
     'https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/'
     f'{CONPTY_VERSION}/microsoft.windows.console.conpty.{CONPTY_VERSION}.nupkg'
 )
+SLANG_VERSION = '2026.14.1'
+SLANG_SHA256 = '5ed0a59d650a0af0aca45d5db4e083b3d8fb5cea05748747dd95dfbe9c580658'
+SLANG_URL = f'https://github.com/shader-slang/slang/releases/download/v{SLANG_VERSION}/slang-{SLANG_VERSION}-windows-x86_64.zip'
+# slang-llvm is only needed for compiling to CPU code
+SLANG_DLLS = 'slang-compiler.dll', 'slang-glslang.dll', 'slang-glsl-module.dll'
 CONPTY_FILES = 'runtimes/win-x64/native/conpty.dll', 'build/native/runtimes/x64/OpenConsole.exe'
 # Compiler runtime packages: the runtime DLLs are needed, the compiler is not
 SKIP = {PREFIX + x for x in ('gcc', 'binutils', 'crt', 'headers', 'tcl', 'tk', 'tzdata')}
@@ -168,8 +178,26 @@ def install_mesa(db: dict[str, dict[str, list[str]]]) -> None:
     print(f'Installed the {len(needed)} DLLs of Mesa, {size / 1e6:.0f} MB, into {dest}')
 
 
+def install_slang() -> None:
+    path = cached_download(SLANG_URL, f'slang-{SLANG_VERSION}.zip', SLANG_SHA256)
+    dest = os.path.join(base, 'slang')
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(os.path.join(dest, 'include'))
+    with zipfile.ZipFile(path) as zf:
+        for name in zf.namelist():
+            if name.startswith('include/') and not name.endswith('/'):
+                with open(os.path.join(dest, 'include', os.path.basename(name)), 'wb') as f:
+                    f.write(zf.read(name))
+        for x in SLANG_DLLS:
+            with open(os.path.join(dest, x), 'wb') as f:
+                f.write(zf.read(f'bin/{x}'))
+    print(f'Installed shader-slang {SLANG_VERSION} into {dest}')
+
+
 def main() -> None:
     os.makedirs(cache, exist_ok=True)
+    if sys.argv[1:] == ['slang']:
+        return install_slang()
     db = read_database()
     if sys.argv[1:] == ['mesa']:
         return install_mesa(db)

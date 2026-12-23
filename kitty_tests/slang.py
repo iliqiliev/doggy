@@ -14,7 +14,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from kitty.constants import gpu_driver_path, is_macos, kitty_slangc_exe, shaders_dir
+from kitty.constants import gpu_driver_path, is_macos, is_windows, kitty_slangc_exe, shaders_dir
 from kitty.fast_data_types import gpu_shader_target, load_gpu_driver
 from kitty.shaders import slangc
 from kitty.shaders.slang import (
@@ -983,8 +983,12 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
             s = pool.checkout()
             cp = s.crash()
             self.assertTrue(s.dead)
-            self.ae(cp.returncode, -signal.SIGKILL)
-            self.assertIn('SIGKILL', cp.stderr.decode())
+            if is_windows:  # There are no signals, the server exits with 128 + SIGKILL
+                self.ae(cp.returncode, 137)
+                self.assertIn('exited with status 137', cp.stderr.decode())
+            else:
+                self.ae(cp.returncode, -signal.SIGKILL)
+                self.assertIn('SIGKILL', cp.stderr.decode())
             pool.checkin(s)
             self.ae(len(pool.idle), 2)
             self.ae(pool.run(['-lang', 'slang', '-E', '--', '-'], input=src).returncode, 0)
@@ -1398,8 +1402,10 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
             w('effect.pipeline', 'startgroup\n    shaders effect\nendgroup\n')
             notch = w('notch.slang', '// notch shader\n')
             w('pipelines/other.slang', '// other\n')
-            orig_home = os.environ.get('HOME')
-            os.environ['HOME'] = tmpdir
+            # expanduser() uses USERPROFILE on Windows
+            home_var = 'USERPROFILE' if is_windows else 'HOME'
+            orig_home = os.environ.get(home_var)
+            os.environ[home_var] = tmpdir
             clear_caches()
             try:
                 # absolute paths with the extension are not extended again
@@ -1424,7 +1430,7 @@ float4 main(uint vertex_id : SV_VertexID) : SV_Position { return float4(vertex_i
                 self.assertIn(os.path.join(tmpdir, 'does-not-exist.slang'), str(cm.exception))
             finally:
                 if orig_home is None:
-                    os.environ.pop('HOME', None)
+                    os.environ.pop(home_var, None)
                 else:
-                    os.environ['HOME'] = orig_home
+                    os.environ[home_var] = orig_home
                 clear_caches()

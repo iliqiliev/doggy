@@ -93,7 +93,7 @@ def kitten_exe() -> str:
 @run_once
 def kitty_slangc_exe() -> str:
     "The kitty-slangc helper, which runs the shader-slang compiler, see kitty/shaders/slangc.py"
-    name = 'kitty-slangc'
+    name = 'kitty-slangc.exe' if is_windows else 'kitty-slangc'
     candidates = []
     if exe_dir := kitty_run_data.get('bundle_exe_dir'):
         candidates.append(os.path.join(exe_dir, name))  # macOS and running from source

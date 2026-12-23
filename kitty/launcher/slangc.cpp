@@ -28,8 +28,56 @@
 #include <string_view>
 #include <unistd.h>
 #include <vector>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#include <windows.h>
+#endif
 
 namespace {
+
+#ifdef _WIN32
+// The Windows build of slang links the C runtime statically, so its stdio is
+// separate from ours, set up from the standard handles when its DLL is
+// loaded. The DLL is loaded at runtime, so that the server can first replace
+// its standard handles, see Server::setup(). Only these functions are used
+// directly, the rest of the slang API is COM style interfaces.
+decltype(&slang_createGlobalSession2) createGlobalSession2 = nullptr;
+decltype(&spGetBuildTagString) getBuildTagString = nullptr;
+
+bool
+load_slang(std::string &err) {
+    // Find the DLLs next to kitty-slangc.exe and slang its own DLLs next to it
+    HMODULE m = LoadLibraryExW(L"slang-compiler.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (m) {
+        createGlobalSession2 = reinterpret_cast<decltype(createGlobalSession2)>(reinterpret_cast<void *>(GetProcAddress(m, "slang_createGlobalSession2")));
+        getBuildTagString = reinterpret_cast<decltype(getBuildTagString)>(reinterpret_cast<void *>(GetProcAddress(m, "spGetBuildTagString")));
+    }
+    if (!createGlobalSession2 || !getBuildTagString) {
+        err = "Failed to load slang-compiler.dll with error: " + std::to_string(GetLastError()) + "\n";
+        return false;
+    }
+    return true;
+}
+// A file in the temporary directory, deleted when closed
+int
+temporary_file() {
+    wchar_t dir[MAX_PATH + 1], path[MAX_PATH + 1];
+    if (!GetTempPathW(MAX_PATH + 1, dir) || !GetTempFileNameW(dir, L"ksc", 0, path)) return -1;
+    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           TRUNCATE_EXISTING, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        DeleteFileW(path);
+        return -1;
+    }
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h), 0);
+    if (fd < 0) CloseHandle(h);
+    else _setmode(fd, _O_BINARY);
+    return fd;
+}
+#define slang_createGlobalSession2 createGlobalSession2
+#define spGetBuildTagString getBuildTagString
+#endif
 
 enum class Op : uint32_t { compile = 1, crash = 2 };
 // The server exits after sending the response
@@ -200,7 +248,7 @@ class Server {
 
   private:
     int input_fd = -1, output_fd = -1, devnull_fd = -1, stdin_fd = -1, cwd_fd = -1;
-    std::string read_buf, write_buf;
+    std::string read_buf, write_buf, initial_cwd;
     size_t read_pos = 0;
     slang::IGlobalSession *session = nullptr;
 
@@ -286,6 +334,27 @@ Server::setup(std::string &err) {
         err = std::string(what) + ": " + strerror(errno) + "\n";
         return false;
     };
+#ifdef _WIN32
+    // The protocol is binary. stdin is a temporary file, the same one for the
+    // life of the server, holding the input of the current request, as slang
+    // reads stdin with its own stdio, set up when it is loaded.
+    _setmode(STDIN_FILENO, _O_BINARY);
+    _setmode(STDOUT_FILENO, _O_BINARY);
+    if ((input_fd = _dup(STDIN_FILENO)) < 0) return fail("Failed to dup stdin");
+    if ((output_fd = _dup(STDOUT_FILENO)) < 0) return fail("Failed to dup stdout");
+    // tmpfile() creates the file in the root directory of the drive
+    if ((stdin_fd = temporary_file()) < 0) return fail("Failed to create a temporary file");
+    if (dup2(stdin_fd, STDIN_FILENO) < 0) return fail("Failed to replace stdin");
+    if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return fail("Failed to replace stdout");
+    // The handles slang's stdio is set up from, dup2() sets them only for console programs
+    SetStdHandle(STD_INPUT_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(STDIN_FILENO)));
+    SetStdHandle(STD_OUTPUT_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(STDOUT_FILENO)));
+    char *cwd = _getcwd(nullptr, 0);
+    if (!cwd) return fail("Failed to get the working directory");
+    initial_cwd = cwd;
+    free(cwd);
+    if (!load_slang(err)) return false;
+#else
     // A client that goes away is detected via write errors
     signal(SIGPIPE, SIG_IGN);
     // Move the protocol off stdin and stdout so that nothing slang does with
@@ -300,6 +369,7 @@ Server::setup(std::string &err) {
     if (!f) return fail("Failed to create a temporary file");
     stdin_fd = fileno(f);
     if ((cwd_fd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0) return fail("Failed to open the working directory");
+#endif
     return (session = create_global_session(err)) != nullptr;
 }
 
@@ -313,7 +383,12 @@ Server::prepare_and_compile(const std::string &cwd, const std::string &input, co
     };
     if (ftruncate(stdin_fd, 0) != 0 || lseek(stdin_fd, 0, SEEK_SET) != 0) return fail("Failed to truncate the stdin file");
     if (!write_all(stdin_fd, input.data(), input.size())) return fail("Failed to write the stdin file");
+#ifdef _WIN32
+    // stdin is this file, see setup()
+    if (lseek(stdin_fd, 0, SEEK_SET) != 0) return fail("Failed to rewind the stdin file");
+#else
     if (lseek(stdin_fd, 0, SEEK_SET) != 0 || dup2(stdin_fd, STDIN_FILENO) < 0) return fail("Failed to replace stdin");
+#endif
     // Forget any EOF or buffered data from reading the previous request's input
     clearerr(stdin);
     std::cin.clear();
@@ -322,15 +397,21 @@ Server::prepare_and_compile(const std::string &cwd, const std::string &input, co
     argv.reserve(args.size());
     for (const auto &a : args) argv.push_back(a.c_str());
     ans = compile(session, argv);
+#ifdef _WIN32
+    if (!cwd.empty() && chdir(initial_cwd.c_str()) != 0) {
+#else
     if (!cwd.empty() && fchdir(cwd_fd) != 0) {
+#endif
         // Paths in later requests would be resolved incorrectly
         ans.err += std::string("kitty-slangc: Failed to restore the working directory: ") + strerror(errno) + "\n";
         ans.poisoned = true;
     }
+#ifndef _WIN32
     if (dup2(devnull_fd, STDIN_FILENO) < 0) {
         ans.err += std::string("kitty-slangc: Failed to restore stdin: ") + strerror(errno) + "\n";
         ans.poisoned = true;
     }
+#endif
     return ans;
 }
 
@@ -368,7 +449,11 @@ Server::run() {
             case Op::crash:
                 // Used to test the handling of crashes in the compiler by the
                 // client. Not abort() so that no core dump or crash report is created.
+#ifdef _WIN32
+                _exit(128 + 9);
+#else
                 raise(SIGKILL);
+#endif
                 return 1;
             default: std::cerr << "kitty-slangc: unknown request type: " << op << std::endl; return 1;
         }
@@ -380,10 +465,22 @@ Server::run() {
 
 int
 main(int argc, char **argv) {
+#ifdef _WIN32
+    // Output is written with write(), as binary, slang uses \n line endings
+    _setmode(STDOUT_FILENO, _O_BINARY);
+    _setmode(STDERR_FILENO, _O_BINARY);
+#endif
     if (argc == 2 && strcmp(argv[1], "--server") == 0) {
         Server server;
         return server.run();
     }
+#ifdef _WIN32
+    std::string err;
+    if (!load_slang(err)) {
+        std::cerr << "kitty-slangc: " << err;
+        return 1;
+    }
+#endif
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
         const char *v = spGetBuildTagString();
         std::cout << (v ? v : "") << '\n';

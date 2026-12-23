@@ -108,7 +108,20 @@ $(OUT)/kitty/fast_data_types.pyd: $(KITTY_OBJECTS)
 
 fast_data_types: $(OUT)/kitty/fast_data_types.pyd
 
-clean:
-	rm -f $(OUT)/*.exe $(KITTY_OBJECTS) $(OUT)/kitty/fast_data_types.pyd
+# kitty-slangc, which compiles kitty's shaders, with the DLLs of shader-slang
+# from python3 windows/fetch-deps.py slang next to it. The slang API is COM
+# style, so it can be used from the MSVC built DLLs, loaded at runtime.
+SLANG = $(OUT)/slang
+SLANGC_DIR = $(OUT)/kitty/launcher
+SLANG_DLLS = slang-compiler.dll slang-glslang.dll slang-glsl-module.dll
+$(SLANGC_DIR)/kitty-slangc.exe: ../kitty/launcher/slangc.cpp $(OUT)/utf8.res.o Makefile
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -Wextra -isystem $(SLANG)/include -static -s -o $@ $< $(OUT)/utf8.res.o
+	cp $(addprefix $(SLANG)/,$(SLANG_DLLS)) $(SLANGC_DIR)/
 
-.PHONY: all probe window-test fast_data_types clean
+slangc: $(SLANGC_DIR)/kitty-slangc.exe
+
+clean:
+	rm -f $(OUT)/*.exe $(KITTY_OBJECTS) $(OUT)/kitty/fast_data_types.pyd $(SLANGC_DIR)/kitty-slangc.exe
+
+.PHONY: all probe window-test fast_data_types slangc clean

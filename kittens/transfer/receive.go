@@ -228,7 +228,7 @@ func (ff *filesystem_file) close(commit bool) (err error) {
 	case write_and_rename:
 		err = ff.f.Close()
 		if commit && err == nil {
-			if err = os.Rename(ff.f.Name(), ff.dest); err == nil {
+			if err = utils.ReplaceFile(ff.f.Name(), ff.dest); err == nil {
 				return
 			}
 		}
@@ -305,7 +305,7 @@ func (pf *patch_file) close(commit bool) (err error) {
 		err = cerr
 	}
 	if commit && err == nil {
-		err = os.Rename(pf.temp.Name(), pf.path)
+		err = utils.ReplaceFile(pf.temp.Name(), pf.path)
 	}
 	if !commit || err != nil {
 		if rerr := os.Remove(pf.temp.Name()); err == nil {
@@ -800,7 +800,9 @@ func (self *manager) finalize_transfer() (err error) {
 				return fmt.Errorf(`Failed to create link with error: %w`, err)
 			}
 		case FileType_symlink:
-			lt := f.remote_symlink_value
+			// a POSIX path, in the separators of the OS, as os.Symlink() and
+			// os.Readlink() use them
+			lt := filepath.FromSlash(f.remote_symlink_value)
 			if f.remote_target != "" {
 				tgt, found := rid_map[f.remote_target]
 				if !found {

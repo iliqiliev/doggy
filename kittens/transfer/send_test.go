@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -29,10 +30,14 @@ func TestPathMappingSend(t *testing.T) {
 		return files_for_send(opts, args)
 	}
 
+	// remote paths have slashes, local ones the separators of the OS
 	mp := func(path string, is_remote bool) string {
 		path = strings.TrimSpace(path)
-		if strings.HasPrefix(path, "~") || filepath.IsAbs(path) {
+		if strings.HasPrefix(path, "~") || filepath.IsAbs(path) || (is_remote && strings.HasPrefix(path, "/")) {
 			return path
+		}
+		if is_remote {
+			return filepath.ToSlash(filepath.Join(tdir, path))
 		}
 		return filepath.Join(tdir, path)
 	}
@@ -161,6 +166,9 @@ func TestCheckPathsSanitized(t *testing.T) {
 	tdir := t.TempDir()
 	src := filepath.Join(tdir, evil)
 	if err := os.WriteFile(src, nil, 0o600); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows does not allow control codes in file names")
+		}
 		t.Fatal(err)
 	}
 	files, err := files_for_send(&Options{}, []string{src, "/dest/" + evil})

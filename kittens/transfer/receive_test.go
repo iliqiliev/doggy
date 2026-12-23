@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -167,10 +168,16 @@ func TestReceiveReplacesExistingLinks(t *testing.T) {
 				dir := t.TempDir()
 				target := filepath.Join(dir, "unrelated")
 				const original = "keep these contents"
+				var target_mode os.FileMode // 0600, or 0666 on Windows
 				if link.target_exists {
 					if err := os.WriteFile(target, []byte(original), 0o600); err != nil {
 						t.Fatal(err)
 					}
+					st, err := os.Stat(target)
+					if err != nil {
+						t.Fatal(err)
+					}
+					target_mode = st.Mode()
 				}
 				dest := filepath.Join(dir, "received")
 				if err := link.create(target, dest); err != nil {
@@ -185,7 +192,8 @@ func TestReceiveReplacesExistingLinks(t *testing.T) {
 					t.Fatal(err)
 				}
 				st, err := os.Lstat(dest)
-				if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0o644 {
+				// Windows has only a read-only attribute
+				if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != utils.IfElse(runtime.GOOS == "windows", os.FileMode(0o666), 0o644) {
 					t.Fatalf("Destination is not a regular file with correct permissions: %v, %v", st, err)
 				}
 				if actual, err := os.ReadFile(dest); err != nil || string(actual) != data {
@@ -195,7 +203,7 @@ func TestReceiveReplacesExistingLinks(t *testing.T) {
 					if actual, err := os.ReadFile(target); err != nil || string(actual) != original {
 						t.Fatalf("Link target was modified: %q, %v", actual, err)
 					}
-					if st, err := os.Stat(target); err != nil || st.Mode().Perm() != 0o600 {
+					if st, err := os.Stat(target); err != nil || st.Mode() != target_mode {
 						t.Fatalf("Link target permissions changed: %v, %v", st, err)
 					}
 					assert_no_temp_files(t, dir, "received", "unrelated")
@@ -248,7 +256,8 @@ func TestReceiveSymlinkReplacesLongBasename(t *testing.T) {
 	if err := m.finalize_transfer(); err != nil {
 		t.Fatal(err)
 	}
-	if actual, err := os.Readlink(dest); err != nil || actual != target {
+	// Windows stores the target with its own separators
+	if actual, err := os.Readlink(dest); err != nil || actual != filepath.FromSlash(target) {
 		t.Fatalf("Incorrect symlink target: %q, %v", actual, err)
 	}
 	assert_no_temp_files(t, dir, name)
@@ -258,6 +267,9 @@ func make_unwritable(t *testing.T, dir string) {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("Directory permissions are not enforced for root")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores the read-only attribute of directories")
 	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
@@ -636,7 +648,10 @@ func TestReceiveHardlinkOverExistingLinks(t *testing.T) {
 }
 
 func TestReceiveRefusesPathsViaCreatedSymlink(t *testing.T) {
-	type env struct{ dest, outside, link string }
+	type env struct {
+		dest, outside, link string
+		modes               map[string]fs.FileMode // of the files outside, which differ on Windows
+	}
 	setup := func(t *testing.T) env {
 		t.Helper()
 		dir := t.TempDir()
@@ -653,6 +668,14 @@ func TestReceiveRefusesPathsViaCreatedSymlink(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(e.dest, "reg"), []byte("reg"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		e.modes = map[string]fs.FileMode{}
+		for _, x := range []string{e.outside, filepath.Join(e.outside, "secret")} {
+			st, err := os.Stat(x)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.modes[x] = st.Mode()
+		}
 		return e
 	}
 	assert_outside_untouched := func(t *testing.T, e env) {
@@ -661,7 +684,7 @@ func TestReceiveRefusesPathsViaCreatedSymlink(t *testing.T) {
 			t.Fatalf("Directory outside the destination was modified: %v, %v", entries, err)
 		}
 		for _, x := range []string{e.outside, filepath.Join(e.outside, "secret")} {
-			if st, err := os.Stat(x); err != nil || st.Mode().Perm() != utils.IfElse(x == e.outside, fs.FileMode(0o700), 0o600) {
+			if st, err := os.Stat(x); err != nil || st.Mode() != e.modes[x] {
 				t.Fatalf("Permissions of %s outside the destination were changed: %v, %v", x, st, err)
 			}
 		}
@@ -735,7 +758,8 @@ func TestReceiveRefusesPathsViaCreatedSymlink(t *testing.T) {
 		if err := m.finalize_transfer(); err == nil {
 			t.Fatal("Hard link to a missing target did not fail")
 		}
-		if st, err := os.Stat(ro); err != nil || st.Mode().Perm() != 0o755 {
+		// on Windows 0555 is the read-only attribute
+		if st, err := os.Stat(ro); err != nil || st.Mode().Perm() != utils.IfElse(runtime.GOOS == "windows", fs.FileMode(0o777), 0o755) {
 			t.Fatalf("Directory metadata was applied despite failure: %v, %v", st, err)
 		}
 	})

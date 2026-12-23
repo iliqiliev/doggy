@@ -235,7 +235,8 @@ func files_for_send(opts *Options, args []string) (files []*File, err error) {
 				remove = append(remove, i)
 				continue
 			}
-			f.symbolic_link_target = "path:" + link_dest
+			// paths are POSIX paths in the protocol, the receiver converts them
+			f.symbolic_link_target = "path:" + filepath.ToSlash(link_dest)
 			is_abs := filepath.IsAbs(link_dest)
 			q := link_dest
 			if !is_abs && filepath.VolumeName(link_dest) == "" && len(link_dest) > 0 && os.IsPathSeparator(link_dest[0]) {

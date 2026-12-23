@@ -690,7 +690,7 @@ typedef struct {
 } Running;
 static struct {
     pid_t pid;
-    int exit_code;
+    int status;
 } exited[256];
 static size_t num_exited;
 static SRWLOCK exited_lock = SRWLOCK_INIT;
@@ -701,25 +701,30 @@ on_child_exit(PTP_CALLBACK_INSTANCE instance, void *data, PTP_WAIT wait, TP_WAIT
     Running *r = data;
     DWORD code = 0;
     GetExitCodeProcess(r->process, &code);
+    // Reported as a POSIX wait status, as kitty decodes the statuses it gets
+    // with os.waitstatus_to_exitcode() and the like, and programs report them
+    // with OSC 7501. Larger codes, such as the NTSTATUS of a crash, mean
+    // failure, which their low byte might not.
+    const int status = (code > 255 ? 255 : (int)code) << 8;
     AcquireSRWLockExclusive(&exited_lock);
     if (num_exited < sizeof(exited) / sizeof(exited[0])) {
         exited[num_exited].pid = r->pid;
-        exited[num_exited++].exit_code = (int)code;
+        exited[num_exited++].status = status;
     }
     ReleaseSRWLockExclusive(&exited_lock);
-    win32_raise_signal(SIGCHLD, r->pid, (int)code);
+    win32_raise_signal(SIGCHLD, r->pid, status);
     CloseThreadpoolWait(wait); // freed once this callback returns
     CloseHandle(r->process);
     free(r);
 }
 
 pid_t
-win32_reap_child(int *exit_code) {
+win32_reap_child(int *status) {
     pid_t ans = 0;
     AcquireSRWLockExclusive(&exited_lock);
     if (num_exited) {
         ans = exited[0].pid;
-        *exit_code = exited[0].exit_code;
+        *status = exited[0].status;
         memmove(exited, exited + 1, --num_exited * sizeof(exited[0]));
     }
     ReleaseSRWLockExclusive(&exited_lock);

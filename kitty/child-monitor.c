@@ -2534,7 +2534,7 @@ reap_children(ChildMonitor *self, bool enable_close_on_child_death) {
     pid_t pid;
     (void)self;
 #ifdef _WIN32
-    // The status is the exit code of the process on Windows. ConPTY does not
+    // ConPTY does not
     // end the output of a child when it exits, so it is closed then, whatever
     // enable_close_on_child_death is: it ends the output after the last of it,
     // and the child is removed then, as on other platforms when it closes the pty.

@@ -130,9 +130,10 @@ wchar_t **win32_split_command_line(const wchar_t *cmdline, int *argc);
 void win32_pty_hangup(int pty_fd);
 // Resizes the ConPTY of a child, given its pipes
 bool win32_pty_resize(int pty_fd, unsigned cols, unsigned rows);
-// Returns a child that exited and its exit code, as waitpid() with WNOHANG
-// does, or 0 if none has exited since the last call
-pid_t win32_reap_child(int *exit_code);
+// Returns a child that exited and its POSIX wait status, as waitpid() with
+// WNOHANG does, or 0 if none has exited since the last call. Exit codes over
+// 255 are reported as 255.
+pid_t win32_reap_child(int *status);
 // Describes the error of the last failed call, for messages to the user
 const char *win32_last_error_message(void);
 // }}}

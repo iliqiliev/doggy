@@ -266,7 +266,7 @@ test_conpty(void) {
     }
     int code = 0;
     const pid_t reaped = wait_for_exit(fds, signal_fd, &code, 10);
-    check(reaped == pid && code == 7);
+    check(reaped == pid && code == 7 << 8);  // a POSIX wait status
     printf("ConPTY: the exit of the child was reported after %.0f ms\n", (now() - start) * 1000);
     check(win32_reap_child(&code) == 0);
     // The output ends only once ConPTY is closed
@@ -329,7 +329,7 @@ test_conpty(void) {
     check(win32_pipe_close(fd) == 0);
     check(now() - closed < 0.1); // does not wait for ConPTY
     check(wait_for_exit(fds, signal_fd, &code, 10) == pid2);
-    printf("ConPTY: a child ended %.0f ms after its pipes were closed, with exit code 0x%x\n", (now() - closed) * 1000, (unsigned)code);
+    printf("ConPTY: a child ended %.0f ms after its pipes were closed, with wait status 0x%x\n", (now() - closed) * 1000, (unsigned)code);
     win32_loop_destroy(wakeup_fd);
 }
 // }}}

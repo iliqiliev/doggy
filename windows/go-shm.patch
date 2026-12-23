@@ -1,0 +1,785 @@
+diff --git a/mmap_unix.go b/mmap_unix.go
+new file mode 100644
+index 0000000..6129766
+--- /dev/null
++++ b/mmap_unix.go
+@@ -0,0 +1,61 @@
++// License: GPLv3 Copyright: 2022, Kovid Goyal, <kovid at kovidgoyal.net>
++
++//go:build !windows
++
++package shm
++
++import (
++	"errors"
++	"fmt"
++	"os"
++
++	"golang.org/x/sys/unix"
++)
++
++func mmap(sz int, access AccessFlags, fd int, off int64) ([]byte, error) {
++	flags := unix.MAP_SHARED
++	prot := unix.PROT_READ
++	switch access {
++	case COPY:
++		prot |= unix.PROT_WRITE
++		flags = unix.MAP_PRIVATE
++	case WRITE:
++		prot |= unix.PROT_WRITE
++	}
++
++	b, err := unix.Mmap(fd, off, sz, prot, flags)
++	if err != nil {
++		return nil, err
++	}
++	return b, nil
++}
++
++func munmap(s []byte) error {
++	return unix.Munmap(s)
++}
++
++func truncate_or_unlink(ans *os.File, size uint64, unlink func(string) error) (err error) {
++	if size == 0 {
++		// Newly created objects are already empty, and fallocate() fails
++		// for a zero length
++		return nil
++	}
++	fd := int(ans.Fd())
++	sz := int64(size)
++	if err = Fallocate_simple(fd, sz); err != nil {
++		if !errors.Is(err, errors.ErrUnsupported) {
++			return fmt.Errorf("fallocate() failed on fd from shm_open(%s) with size: %d with error: %w", ans.Name(), size, err)
++		}
++		for {
++			if err = unix.Ftruncate(fd, sz); !errors.Is(err, unix.EINTR) {
++				break
++			}
++		}
++	}
++	if err != nil {
++		_ = ans.Close()
++		_ = unlink(ans.Name())
++		return fmt.Errorf("Failed to ftruncate() SHM file %s to size: %d with error: %w", ans.Name(), size, err)
++	}
++	return
++}
+diff --git a/names.go b/names.go
+index 0867a34..06825f7 100644
+--- a/names.go
++++ b/names.go
+@@ -39,7 +39,7 @@ const illumos_prefix = ".SHMD"
+ // directory on goos, that is, whether SHM_DIR is non empty.
+ func is_file_based(goos string) bool {
+ 	switch goos {
+-	case "darwin", "freebsd":
++	case "darwin", "freebsd", "windows":
+ 		return false
+ 	}
+ 	return true
+@@ -87,6 +87,16 @@ func validate_name(goos, name string) error {
+ 			return invalid(fmt.Sprintf("is longer than %d bytes", limit))
+ 		}
+ 		return nil
++	case "windows":
++		// Named file mappings, see shm_windows.go. \ separates the namespace
++		// from the name in the names of kernel objects. The limit is MAX_PATH.
++		if strings.IndexByte(name, '\\') > -1 {
++			return invalid("contains a \\")
++		}
++		if limit := 259; len(PosixName(name)) > limit {
++			return invalid(fmt.Sprintf("is longer than %d bytes", limit))
++		}
++		return nil
+ 	case "openbsd":
+ 		// The file name is the SHA-256 of the name, so the name cannot refer
+ 		// to any other file, and libc accepts any name. Slashes inside
+@@ -139,7 +149,8 @@ func syscall_name_max(goos string) int {
+ // refer to a file outside SHM_DIR. On OpenBSD the file name is a hash of
+ // the name, on macOS and FreeBSD objects are not files, so there a / inside
+ // the name is allowed. On macOS sandboxed applications must use names of the
+-// form group-id/name.
++// form group-id/name. On Windows objects are named file mappings, a / inside
++// the name is allowed and a \ is rejected.
+ func ValidateName(name string) error {
+ 	return validate_name(runtime.GOOS, name)
+ }
+diff --git a/names_test.go b/names_test.go
+index 9b54071..1eea699 100644
+--- a/names_test.go
++++ b/names_test.go
+@@ -4,7 +4,7 @@ package shm
+ 
+ import (
+ 	"errors"
+-	"path/filepath"
++	"path"
+ 	"runtime"
+ 	"strings"
+ 	"testing"
+@@ -18,7 +18,7 @@ func path_for(goos, name string) (string, error) {
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	return filepath.Join(shm_dirs(goos)[0], fname), nil
++	return path.Join(shm_dirs(goos)[0], fname), nil
+ }
+ 
+ func TestNameToPathMapping(t *testing.T) {
+diff --git a/reader.go b/reader.go
+index 60f64a5..e47f860 100644
+--- a/reader.go
++++ b/reader.go
+@@ -9,9 +9,6 @@ import (
+ 	"io"
+ 	"io/fs"
+ 	"os"
+-	"runtime/debug"
+-
+-	"golang.org/x/sys/unix"
+ )
+ 
+ var _ = fmt.Print
+@@ -49,79 +46,6 @@ func (self *file_reader) Size() int64                { return self.size }
+ func (self *file_reader) Close() error               { return self.f.Close() }
+ func (self *file_reader) Stat() (fs.FileInfo, error) { return self.f.Stat() }
+ 
+-// mmap_reader is used where the file descriptors of shared memory objects
+-// cannot be read (macOS). It maps the object and copies from the mapping,
+-// turning memory faults into errors.
+-type mmap_reader struct {
+-	f      *os.File
+-	region []byte
+-}
+-
+-// new_mmap_reader takes ownership of f, closing it on error
+-func new_mmap_reader(f *os.File, size int64) (*mmap_reader, error) {
+-	if size < 0 || uint64(size) > uint64(^uint(0)>>1) {
+-		f.Close()
+-		return nil, fmt.Errorf("shared memory object %s has invalid size: %d", f.Name(), size)
+-	}
+-	ans := &mmap_reader{f: f}
+-	if size > 0 {
+-		region, err := unix.Mmap(int(f.Fd()), 0, int(size), unix.PROT_READ, unix.MAP_SHARED)
+-		if err != nil {
+-			f.Close()
+-			return nil, fmt.Errorf("mmap of shared memory object %s failed with error: %w", f.Name(), err)
+-		}
+-		ans.region = region
+-	}
+-	return ans, nil
+-}
+-
+-// The amount copied at a time, so that the number of bytes read before a
+-// fault is known approximately
+-const mmap_reader_chunk_size = 64 * 1024
+-
+-func (self *mmap_reader) ReadAt(p []byte, off int64) (n int, err error) {
+-	if self.f == nil {
+-		return 0, fs.ErrClosed
+-	}
+-	if off < 0 {
+-		return 0, fmt.Errorf("negative offset: %d", off)
+-	}
+-	if off >= int64(len(self.region)) {
+-		return 0, io.EOF
+-	}
+-	src := self.region[off:]
+-	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
+-	defer func() {
+-		if r := recover(); r != nil {
+-			err = fmt.Errorf("%w: %v", ErrFault, r)
+-		}
+-	}()
+-	for n < len(p) && n < len(src) {
+-		n += copy(p[n:min(len(p), n+mmap_reader_chunk_size)], src[n:])
+-	}
+-	if n < len(p) {
+-		err = io.EOF
+-	}
+-	return
+-}
+-
+-func (self *mmap_reader) Size() int64                { return int64(len(self.region)) }
+-func (self *mmap_reader) Stat() (fs.FileInfo, error) { return self.f.Stat() }
+-func (self *mmap_reader) Close() (err error) {
+-	if self.f == nil {
+-		return fs.ErrClosed
+-	}
+-	if self.region != nil {
+-		err = unix.Munmap(self.region)
+-		self.region = nil
+-	}
+-	if cerr := self.f.Close(); err == nil {
+-		err = cerr
+-	}
+-	self.f = nil
+-	return
+-}
+-
+ // OpenReader opens the existing shared memory object name for reading,
+ // without mapping it into memory where possible. name is validated with
+ // ValidateName() and opened as safely as possible, see Open(), so it can come
+diff --git a/reader_mmap.go b/reader_mmap.go
+new file mode 100644
+index 0000000..6b8783c
+--- /dev/null
++++ b/reader_mmap.go
+@@ -0,0 +1,88 @@
++// License: GPLv3 Copyright: 2022, Kovid Goyal, <kovid at kovidgoyal.net>
++
++//go:build !windows
++
++package shm
++
++import (
++	"fmt"
++	"io"
++	"io/fs"
++	"os"
++	"runtime/debug"
++
++	"golang.org/x/sys/unix"
++)
++
++// mmap_reader is used where the file descriptors of shared memory objects
++// cannot be read (macOS). It maps the object and copies from the mapping,
++// turning memory faults into errors.
++type mmap_reader struct {
++	f      *os.File
++	region []byte
++}
++
++// new_mmap_reader takes ownership of f, closing it on error
++func new_mmap_reader(f *os.File, size int64) (*mmap_reader, error) {
++	if size < 0 || uint64(size) > uint64(^uint(0)>>1) {
++		f.Close()
++		return nil, fmt.Errorf("shared memory object %s has invalid size: %d", f.Name(), size)
++	}
++	ans := &mmap_reader{f: f}
++	if size > 0 {
++		region, err := unix.Mmap(int(f.Fd()), 0, int(size), unix.PROT_READ, unix.MAP_SHARED)
++		if err != nil {
++			f.Close()
++			return nil, fmt.Errorf("mmap of shared memory object %s failed with error: %w", f.Name(), err)
++		}
++		ans.region = region
++	}
++	return ans, nil
++}
++
++// The amount copied at a time, so that the number of bytes read before a
++// fault is known approximately
++const mmap_reader_chunk_size = 64 * 1024
++
++func (self *mmap_reader) ReadAt(p []byte, off int64) (n int, err error) {
++	if self.f == nil {
++		return 0, fs.ErrClosed
++	}
++	if off < 0 {
++		return 0, fmt.Errorf("negative offset: %d", off)
++	}
++	if off >= int64(len(self.region)) {
++		return 0, io.EOF
++	}
++	src := self.region[off:]
++	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
++	defer func() {
++		if r := recover(); r != nil {
++			err = fmt.Errorf("%w: %v", ErrFault, r)
++		}
++	}()
++	for n < len(p) && n < len(src) {
++		n += copy(p[n:min(len(p), n+mmap_reader_chunk_size)], src[n:])
++	}
++	if n < len(p) {
++		err = io.EOF
++	}
++	return
++}
++
++func (self *mmap_reader) Size() int64                { return int64(len(self.region)) }
++func (self *mmap_reader) Stat() (fs.FileInfo, error) { return self.f.Stat() }
++func (self *mmap_reader) Close() (err error) {
++	if self.f == nil {
++		return fs.ErrClosed
++	}
++	if self.region != nil {
++		err = unix.Munmap(self.region)
++		self.region = nil
++	}
++	if cerr := self.f.Close(); err == nil {
++		err = cerr
++	}
++	self.f = nil
++	return
++}
+diff --git a/safety_test.go b/safety_test.go
+index 0d275da..98d4331 100644
+--- a/safety_test.go
++++ b/safety_test.go
+@@ -1,5 +1,7 @@
+ // License: GPLv3 Copyright: 2022, Kovid Goyal, <kovid at kovidgoyal.net>
+ 
++//go:build !windows
++
+ package shm
+ 
+ import (
+diff --git a/shm.go b/shm.go
+index a0b73e8..a0bd6a2 100644
+--- a/shm.go
++++ b/shm.go
+@@ -10,8 +10,6 @@ import (
+ 	"io/fs"
+ 	"os"
+ 	"strings"
+-
+-	"golang.org/x/sys/unix"
+ )
+ 
+ var _ = fmt.Print
+@@ -84,28 +82,6 @@ const (
+ 	COPY
+ )
+ 
+-func mmap(sz int, access AccessFlags, fd int, off int64) ([]byte, error) {
+-	flags := unix.MAP_SHARED
+-	prot := unix.PROT_READ
+-	switch access {
+-	case COPY:
+-		prot |= unix.PROT_WRITE
+-		flags = unix.MAP_PRIVATE
+-	case WRITE:
+-		prot |= unix.PROT_WRITE
+-	}
+-
+-	b, err := unix.Mmap(fd, off, sz, prot, flags)
+-	if err != nil {
+-		return nil, err
+-	}
+-	return b, nil
+-}
+-
+-func munmap(s []byte) error {
+-	return unix.Munmap(s)
+-}
+-
+ // CreateTemp creates a new shared memory object of the specified size with a
+ // random name derived from pattern, see os.CreateTemp(), and maps it into
+ // memory read-write. If the object cannot be sized or mapped it is removed.
+@@ -113,32 +89,6 @@ func CreateTemp(pattern string, size uint64) (MMap, error) {
+ 	return create_temp(pattern, size)
+ }
+ 
+-func truncate_or_unlink(ans *os.File, size uint64, unlink func(string) error) (err error) {
+-	if size == 0 {
+-		// Newly created objects are already empty, and fallocate() fails
+-		// for a zero length
+-		return nil
+-	}
+-	fd := int(ans.Fd())
+-	sz := int64(size)
+-	if err = Fallocate_simple(fd, sz); err != nil {
+-		if !errors.Is(err, errors.ErrUnsupported) {
+-			return fmt.Errorf("fallocate() failed on fd from shm_open(%s) with size: %d with error: %w", ans.Name(), size, err)
+-		}
+-		for {
+-			if err = unix.Ftruncate(fd, sz); !errors.Is(err, unix.EINTR) {
+-				break
+-			}
+-		}
+-	}
+-	if err != nil {
+-		_ = ans.Close()
+-		_ = unlink(ans.Name())
+-		return fmt.Errorf("Failed to ftruncate() SHM file %s to size: %d with error: %w", ans.Name(), size, err)
+-	}
+-	return
+-}
+-
+ const NUM_BYTES_FOR_SIZE = 4
+ 
+ var ErrRegionTooSmall = errors.New("mmaped region too small")
+diff --git a/shm_test.go b/shm_test.go
+index 2bd4675..c0fe50c 100644
+--- a/shm_test.go
++++ b/shm_test.go
+@@ -1,5 +1,7 @@
+ // License: GPLv3 Copyright: 2022, Kovid Goyal, <kovid at kovidgoyal.net>
+ 
++//go:build !windows
++
+ package shm
+ 
+ import (
+diff --git a/shm_windows.go b/shm_windows.go
+new file mode 100644
+index 0000000..3a9cc6a
+--- /dev/null
++++ b/shm_windows.go
+@@ -0,0 +1,265 @@
++// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
++
++//go:build windows
++
++package shm
++
++// On Windows shared memory objects are named file mappings backed by the
++// paging file. Their names are those of the POSIX objects, such as
++// /kitty-ABCD, in the namespace of the session, PosixName() of the names
++// given, as with glibc. A file mapping exists only
++// while a handle to it is open, there is nothing to unlink. So that objects
++// created with CreateTemp() outlive Close(), as POSIX objects do, for the
++// processes that read them, Close() keeps the handle of the object open, and
++// only Unlink() closes it, otherwise the object exists until the process
++// exits. ShmUnlink() cannot remove the objects of other processes, it does
++// nothing.
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	"io/fs"
++	"time"
++	"unsafe"
++
++	"golang.org/x/sys/windows"
++)
++
++// Objects are not files on Windows
++const SHM_DIR = ""
++
++type windows_mmap struct {
++	name     string
++	handle   windows.Handle
++	view     uintptr
++	region   []byte
++	pos      int64
++	owner    bool
++	closed   bool
++	unlinked bool
++}
++
++// Not in golang.org/x/sys/windows
++var procOpenFileMappingW = windows.NewLazySystemDLL("kernel32.dll").NewProc("OpenFileMappingW")
++
++func open_file_mapping(access uint32, name *uint16) (windows.Handle, error) {
++	h, _, err := procOpenFileMappingW.Call(uintptr(access), 0, uintptr(unsafe.Pointer(name)))
++	if h == 0 {
++		return 0, err
++	}
++	return windows.Handle(h), nil
++}
++
++// view_slice returns the memory of a view, its address comes from the Windows API, not from Go
++func view_slice(view uintptr, size uint64) []byte {
++	return unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&view))), size)
++}
++
++func map_view(handle windows.Handle, access uint32) (view uintptr, size uint64, err error) {
++	if view, err = windows.MapViewOfFile(handle, access, 0, 0, 0); err != nil {
++		return 0, 0, fmt.Errorf("MapViewOfFile() failed with error: %w", err)
++	}
++	// The size of a view is known only in whole pages
++	var info windows.MemoryBasicInformation
++	if err = windows.VirtualQuery(view, &info, unsafe.Sizeof(info)); err != nil {
++		_ = windows.UnmapViewOfFile(view)
++		return 0, 0, fmt.Errorf("VirtualQuery() failed with error: %w", err)
++	}
++	return view, uint64(info.RegionSize), nil
++}
++
++func create_temp(pattern string, size uint64) (MMap, error) {
++	prefix, suffix, err := prefix_and_suffix(pattern)
++	if err != nil {
++		return nil, err
++	}
++	if size > uint64(^uint(0)>>1) {
++		return nil, fmt.Errorf("size %d of shared memory object is too large", size)
++	}
++	// File mappings backed by the paging file cannot be empty
++	msize := max(size, 1)
++	for try := 0; try < 10000; try++ {
++		name := prefix + RandomFilename() + suffix
++		if err = ValidateName(name); err != nil {
++			return nil, err
++		}
++		wname, err := windows.UTF16PtrFromString(name)
++		if err != nil {
++			return nil, err
++		}
++		handle, err := windows.CreateFileMapping(windows.InvalidHandle, nil, windows.PAGE_READWRITE, uint32(msize>>32), uint32(msize), wname)
++		if err == windows.ERROR_ALREADY_EXISTS {
++			_ = windows.CloseHandle(handle)
++			continue
++		}
++		if err != nil {
++			return nil, &fs.PathError{Op: "CreateFileMapping", Path: name, Err: err}
++		}
++		view, _, err := map_view(handle, windows.FILE_MAP_READ|windows.FILE_MAP_WRITE)
++		if err != nil {
++			_ = windows.CloseHandle(handle)
++			return nil, err
++		}
++		return &windows_mmap{name: name, handle: handle, view: view, region: view_slice(view, size), owner: true}, nil
++	}
++	return nil, &fs.PathError{Op: "CreateFileMapping", Path: prefix + "*" + suffix, Err: fs.ErrExist}
++}
++
++func open_mapping(name string) (*windows_mmap, uint64, error) {
++	if err := ValidateName(name); err != nil {
++		return nil, 0, err
++	}
++	name = PosixName(name)
++	wname, err := windows.UTF16PtrFromString(name)
++	if err != nil {
++		return nil, 0, err
++	}
++	handle, err := open_file_mapping(windows.FILE_MAP_READ, wname)
++	if err != nil {
++		if err == windows.ERROR_FILE_NOT_FOUND {
++			err = fs.ErrNotExist
++		}
++		return nil, 0, &fs.PathError{Op: "OpenFileMapping", Path: name, Err: err}
++	}
++	view, actual, err := map_view(handle, windows.FILE_MAP_READ)
++	if err != nil {
++		_ = windows.CloseHandle(handle)
++		return nil, 0, err
++	}
++	return &windows_mmap{name: name, handle: handle, view: view}, actual, nil
++}
++
++// Open maps the existing object name read-only. Its size is known only in
++// whole pages, so the region can be larger than what was written.
++func Open(name string, size uint64) (MMap, error) {
++	ans, actual, err := open_mapping(name)
++	if err != nil {
++		return nil, err
++	}
++	if size, err = check_open_size(size, int64(actual)); err != nil {
++		ans.Close()
++		return nil, err
++	}
++	ans.region = view_slice(ans.view, size)
++	return ans, nil
++}
++
++func ShmUnlink(name string) error {
++	return ValidateName(name)
++}
++
++func (self *windows_mmap) Name() string             { return self.name }
++func (self *windows_mmap) Slice() []byte            { return self.region }
++func (self *windows_mmap) IsFileSystemBacked() bool { return false }
++func (self *windows_mmap) FileSystemName() string   { return "" }
++
++type windows_file_info struct {
++	name string
++	size int64
++}
++
++func (self windows_file_info) Name() string       { return self.name }
++func (self windows_file_info) Size() int64        { return self.size }
++func (self windows_file_info) Mode() fs.FileMode  { return 0600 }
++func (self windows_file_info) ModTime() time.Time { return time.Time{} }
++func (self windows_file_info) IsDir() bool        { return false }
++func (self windows_file_info) Sys() any           { return nil }
++
++func (self *windows_mmap) Stat() (fs.FileInfo, error) {
++	if self.closed {
++		return nil, fs.ErrClosed
++	}
++	return windows_file_info{name: self.name, size: int64(len(self.region))}, nil
++}
++
++func (self *windows_mmap) Flush() error {
++	if len(self.region) == 0 {
++		return nil
++	}
++	return windows.FlushViewOfFile(self.view, uintptr(len(self.region)))
++}
++
++func (self *windows_mmap) close_handle() {
++	if self.handle != 0 {
++		_ = windows.CloseHandle(self.handle)
++		self.handle = 0
++	}
++}
++
++func (self *windows_mmap) Close() (err error) {
++	if self.closed {
++		return nil
++	}
++	self.closed = true
++	if self.view != 0 {
++		err = windows.UnmapViewOfFile(self.view)
++		self.view = 0
++	}
++	self.region = nil
++	if !self.owner || self.unlinked {
++		self.close_handle()
++	}
++	return
++}
++
++func (self *windows_mmap) Unlink() error {
++	if self.unlinked {
++		return nil
++	}
++	self.unlinked = true
++	if self.closed {
++		self.close_handle()
++	}
++	return nil
++}
++
++func (self *windows_mmap) Seek(offset int64, whence int) (ret int64, err error) {
++	switch whence {
++	case io.SeekStart:
++		self.pos = offset
++	case io.SeekEnd:
++		self.pos = int64(len(self.region)) + offset
++	case io.SeekCurrent:
++		self.pos += offset
++	}
++	return self.pos, nil
++}
++
++func (self *windows_mmap) Read(b []byte) (n int, err error)  { return Read(self, b) }
++func (self *windows_mmap) Write(b []byte) (n int, err error) { return Write(self, b) }
++
++// windows_reader reads the view of a file mapping, which cannot be truncated
++type windows_reader struct {
++	m *windows_mmap
++}
++
++func open_reader(name string) (stat_reader, error) {
++	m, actual, err := open_mapping(name)
++	if err != nil {
++		return nil, err
++	}
++	m.region = view_slice(m.view, actual)
++	return &windows_reader{m}, nil
++}
++
++func (self *windows_reader) ReadAt(p []byte, off int64) (n int, err error) {
++	if self.m.closed {
++		return 0, fs.ErrClosed
++	}
++	if off < 0 {
++		return 0, errors.New("negative offset")
++	}
++	if off >= int64(len(self.m.region)) {
++		return 0, io.EOF
++	}
++	n = copy(p, self.m.region[off:])
++	if n < len(p) {
++		err = io.EOF
++	}
++	return
++}
++
++func (self *windows_reader) Size() int64                { return int64(len(self.m.region)) }
++func (self *windows_reader) Close() error               { return self.m.Close() }
++func (self *windows_reader) Stat() (fs.FileInfo, error) { return self.m.Stat() }
+diff --git a/shm_windows_test.go b/shm_windows_test.go
+new file mode 100644
+index 0000000..8646e7c
+--- /dev/null
++++ b/shm_windows_test.go
+@@ -0,0 +1,92 @@
++// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
++
++//go:build windows
++
++package shm
++
++import (
++	"bytes"
++	"crypto/rand"
++	"errors"
++	"io/fs"
++	"strings"
++	"testing"
++)
++
++func TestWindowsSHM(t *testing.T) {
++	data := make([]byte, 13347)
++	_, _ = rand.Read(data)
++	mm, err := CreateTemp("test-kitty-shm-", uint64(len(data)+NUM_BYTES_FOR_SIZE))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !strings.HasPrefix(mm.Name(), "/") || strings.Contains(mm.Name()[1:], "/") {
++		t.Fatalf("The SHM name %#v is not of the POSIX mandated form: a single leading slash", mm.Name())
++	}
++	if err = WriteWithSize(mm, data, 0); err != nil {
++		t.Fatal(err)
++	}
++	if err = mm.Flush(); err != nil {
++		t.Fatal(err)
++	}
++	// The object outlives Close(), as POSIX objects do
++	if err = mm.Close(); err != nil {
++		t.Fatal(err)
++	}
++	// names without the leading slash refer to the same object
++	for _, name := range []string{mm.Name(), strings.TrimPrefix(mm.Name(), "/")} {
++		g, err := Open(name, uint64(len(data)+NUM_BYTES_FOR_SIZE))
++		if err != nil {
++			t.Fatal(err)
++		}
++		if read, err := ReadWithSize(g, 0); err != nil || !bytes.Equal(read, data) {
++			t.Fatalf("Could not read back the written data from %#v: %v", name, err)
++		}
++		if err = g.Close(); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if _, err = Open(mm.Name(), 1<<30); !errors.Is(err, ErrRegionTooSmall) {
++		t.Fatalf("Opening with a size larger than the object did not fail with ErrRegionTooSmall but with: %v", err)
++	}
++	read, err := ReadWithSizeAndUnlink(mm.Name())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Equal(read, data) {
++		t.Fatalf("ReadWithSizeAndUnlink() did not return the written data")
++	}
++	// Only the owner can remove the object
++	if err = mm.Unlink(); err != nil {
++		t.Fatal(err)
++	}
++	if _, err = Open(mm.Name(), 0); !errors.Is(err, fs.ErrNotExist) {
++		t.Fatalf("The object exists after Unlink(): %v", err)
++	}
++	if _, err = OpenReader(mm.Name()); !errors.Is(err, fs.ErrNotExist) {
++		t.Fatalf("The object exists after Unlink(): %v", err)
++	}
++}
++
++func TestWindowsSHMEmptyAndNames(t *testing.T) {
++	mm, err := CreateTemp("test-*-shm", 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(mm.Slice()) != 0 {
++		t.Fatalf("An empty object has a region of %d bytes", len(mm.Slice()))
++	}
++	if !strings.HasPrefix(mm.Name(), "/test-") || !strings.HasSuffix(mm.Name(), "-shm") {
++		t.Fatalf("The name %#v does not match its pattern", mm.Name())
++	}
++	mm.Unlink()
++	mm.Close()
++	for _, name := range []string{"", "/", "a\\b", "/..", "a\x00b"} {
++		if _, err := Open(name, 0); !errors.Is(err, ErrInvalidName) {
++			t.Errorf("The name %#v was not rejected: %v", name, err)
++		}
++	}
++	if _, err := CreateTemp("a/b-", 32); !errors.Is(err, ErrPatternHasSeparator) {
++		t.Errorf("Expected ErrPatternHasSeparator for a pattern containing a separator, got: %v", err)
++	}
++}

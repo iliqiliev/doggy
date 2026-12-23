@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
@@ -122,7 +120,7 @@ func CompleteExecutablesInPath(prefix string, paths ...string) []string {
 					// A symlink to a directory has IsDir() false but still passes the X_OK
 					// check, since directories are executable in the access(2) sense.
 					p := filepath.Join(dir, e.Name())
-					if unix.Access(p, unix.X_OK) == nil && !is_dir_or_symlink_to_dir(e, p) {
+					if utils.Access(p, utils.X_OK) == nil && !is_dir_or_symlink_to_dir(e, p) {
 						ans = append(ans, e.Name())
 					}
 				}
@@ -278,13 +276,13 @@ func CompleteExecutableFirstArg(completions *Completions, word string, arg_num i
 				entries, err := os.ReadDir(entry.Abspath)
 				if err == nil {
 					for _, x := range entries {
-						if x.IsDir() || unix.Access(filepath.Join(entry.Abspath, x.Name()), unix.X_OK) == nil {
+						if x.IsDir() || utils.Access(filepath.Join(entry.Abspath, x.Name()), utils.X_OK) == nil {
 							mg.AddMatch(entry.CompletionCandidate)
 							break
 						}
 					}
 				}
-			} else if unix.Access(entry.Abspath, unix.X_OK) == nil {
+			} else if utils.Access(entry.Abspath, utils.X_OK) == nil {
 				mg.AddMatch(entry.CompletionCandidate)
 			}
 		}, "")

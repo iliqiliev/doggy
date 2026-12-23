@@ -86,7 +86,8 @@ func init_cmd(c *Command) {
 
 func NewRootCommand() *Command {
 	ans := Command{
-		Name: filepath.Base(os.Args[0]),
+		// Without the .exe of Windows
+		Name: strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"),
 	}
 	init_cmd(&ans)
 	return &ans

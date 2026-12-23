@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -19,7 +19,6 @@ import (
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 
 	"github.com/bmatcuk/doublestar/v4"
-	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -219,7 +218,7 @@ func resolve_file_spec(spec string, is_glob bool) ([]string, error) {
 		}
 		return files, nil
 	}
-	err := unix.Access(ans, unix.R_OK)
+	err := utils.Access(ans, utils.R_OK)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%s does not exist", spec)
@@ -312,27 +311,25 @@ func excluded(pattern, path string) bool {
 }
 
 func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[file_unique_id]string, local_path, arcname string, exclude_patterns []string) error {
-	var s unix.Stat_t
-	if err := unix.Lstat(local_path, &s); err != nil {
+	s, err := os.Lstat(local_path)
+	if err != nil {
 		return err
 	}
-	cb := func(h *tar.Header, data []byte, arcname string, st *unix.Stat_t) error {
+	cb := func(h *tar.Header, data []byte, arcname, path string, st fs.FileInfo) error {
 		h.Name = arcname
 		if h.Typeflag == tar.TypeDir {
 			h.Name = strings.TrimRight(h.Name, "/") + "/"
 		}
 		h.Size = int64(len(data))
-		h.Mode = int64(st.Mode & 0777) // discard the setuid, setgid and sticky bits
-		h.ModTime = time.Unix(st.Mtim.Unix())
-		h.AccessTime = time.Unix(st.Atim.Unix())
-		h.ChangeTime = time.Unix(st.Ctim.Unix())
+		h.Mode = int64(st.Mode().Perm()) // discard the setuid, setgid and sticky bits
+		h.ModTime = st.ModTime()
+		h.AccessTime, h.ChangeTime = access_and_change_times(path, st)
 		h.Format = tar.FormatPAX
 		return callback(h, data)
 	}
 	// we only copy regular files, directories and symlinks
-	switch s.Mode & unix.S_IFMT {
-	case unix.S_IFBLK, unix.S_IFIFO, unix.S_IFCHR, unix.S_IFSOCK: // ignored
-	case unix.S_IFLNK: // symlink
+	switch {
+	case s.Mode()&fs.ModeSymlink != 0: // symlink
 		target, err := os.Readlink(local_path)
 		if err != nil {
 			return err
@@ -340,11 +337,11 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 		err = cb(&tar.Header{
 			Typeflag: tar.TypeSymlink,
 			Linkname: target,
-		}, nil, arcname, &s)
+		}, nil, arcname, local_path, s)
 		if err != nil {
 			return err
 		}
-	case unix.S_IFDIR: // directory
+	case s.IsDir(): // directory
 		local_path = filepath.Clean(local_path)
 		type entry struct {
 			path, arcname string
@@ -357,7 +354,8 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 			// may have been replaced since its parent was read
 			ds := s
 			if x.path != local_path {
-				if err := unix.Lstat(x.path, &ds); err != nil || ds.Mode&unix.S_IFMT != unix.S_IFDIR {
+				var err error
+				if ds, err = os.Lstat(x.path); err != nil || !ds.IsDir() {
 					continue
 				}
 			}
@@ -368,7 +366,7 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 				}
 				continue
 			}
-			err = cb(&tar.Header{Typeflag: tar.TypeDir}, nil, x.arcname, &ds)
+			err = cb(&tar.Header{Typeflag: tar.TypeDir}, nil, x.arcname, x.path, ds)
 			if err != nil {
 				return err
 			}
@@ -395,17 +393,18 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 				}
 			}
 		}
-	case unix.S_IFREG: // Regular file
-		fid := file_unique_id{dev: uint64(s.Dev), inode: uint64(s.Ino)}
-		if prev, ok := seen[fid]; ok { // Hard link
-			return cb(&tar.Header{Typeflag: tar.TypeLink, Linkname: prev}, nil, arcname, &s)
+	case s.Mode().IsRegular(): // Regular file
+		if fid, ok := unique_id(s); ok {
+			if prev, ok := seen[fid]; ok { // Hard link
+				return cb(&tar.Header{Typeflag: tar.TypeLink, Linkname: prev}, nil, arcname, local_path, s)
+			}
+			seen[fid] = arcname
 		}
-		seen[fid] = arcname
 		data, err := os.ReadFile(local_path)
 		if err != nil {
 			return err
 		}
-		err = cb(&tar.Header{Typeflag: tar.TypeReg}, data, arcname, &s)
+		err = cb(&tar.Header{Typeflag: tar.TypeReg}, data, arcname, local_path, s)
 		if err != nil {
 			return err
 		}

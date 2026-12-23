@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/kovidgoyal/go-parallel"
 	"github.com/kovidgoyal/kitty"
 	"github.com/kovidgoyal/kitty/3rdparty/go/base64"
@@ -63,7 +61,7 @@ type Loop struct {
 	seen_inband_resize                     bool
 	escape_code_parser                     wcswidth.EscapeCodeParser
 	keep_going                             bool
-	death_signal                           unix.Signal
+	death_signal                           Signal
 	exit_code                              int
 	timers, timers_temp                    []*timer
 	timer_id_counter, write_msg_id_counter IdType

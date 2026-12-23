@@ -61,7 +61,7 @@ func detached_command(argv []string, cwd string, env []string) *exec.Cmd {
 		// later values override earlier ones for duplicate keys
 		cmd.Env = append(os.Environ(), env...)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = utils.NewSessionSysProcAttr()
 	// nil means /dev/null for os/exec
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	return cmd

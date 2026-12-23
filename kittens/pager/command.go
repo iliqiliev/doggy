@@ -4,12 +4,10 @@ package pager
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
-	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -198,7 +196,7 @@ func (self *app) suspend() error {
 	if self.is_disabled(feature_stop) {
 		return nil
 	}
-	return unix.Kill(os.Getpid(), unix.SIGTSTP)
+	return utils.SuspendSelf()
 }
 
 // Called on ctrl+z or SIGTSTP, returns whether the loop is not to suspend the

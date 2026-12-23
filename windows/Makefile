@@ -158,7 +158,15 @@ $(SLANGC_DIR)/kitty-slangc.exe: ../kitty/launcher/slangc.cpp $(OUT)/utf8.res.o M
 
 slangc: $(SLANGC_DIR)/kitty-slangc.exe
 
+# kitten, the Go half of kitty. Its Go code is generated with kitty itself, so
+# go-code needs the bundle, see bundle.py.
+go-code:
+	cd .. && WINEDEBUG=-all wine build/windows/bundle/kitty/bin/kitty.exe +launch windows/gen-go-code.py
+
+kitten:
+	python3 build-kitten.py
+
 clean:
 	rm -f $(OUT)/*.exe $(KITTY_OBJECTS) $(OUT)/kitty/fast_data_types.pyd $(SLANGC_DIR)/kitty-slangc.exe $(OUT)/kitty/glfw-win32.dll $(OUT)/kitty/opengl.dll
 
-.PHONY: all probe window-test fast_data_types slangc modules launcher clean
+.PHONY: all probe window-test fast_data_types slangc modules launcher go-code kitten clean

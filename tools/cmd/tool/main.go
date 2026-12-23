@@ -12,9 +12,7 @@ import (
 	"github.com/kovidgoyal/kitty/kittens/choose_fonts"
 	"github.com/kovidgoyal/kitty/kittens/clipboard"
 	"github.com/kovidgoyal/kitty/kittens/command_palette"
-	"github.com/kovidgoyal/kitty/kittens/desktop_ui"
 	"github.com/kovidgoyal/kitty/kittens/diff"
-	"github.com/kovidgoyal/kitty/kittens/dnd"
 	"github.com/kovidgoyal/kitty/kittens/hints"
 	"github.com/kovidgoyal/kitty/kittens/hyperlinked_grep"
 	"github.com/kovidgoyal/kitty/kittens/icat"
@@ -23,17 +21,14 @@ import (
 	"github.com/kovidgoyal/kitty/kittens/panel"
 	"github.com/kovidgoyal/kitty/kittens/query_terminal"
 	"github.com/kovidgoyal/kitty/kittens/quick_access_terminal"
-	"github.com/kovidgoyal/kitty/kittens/remote_file"
 	"github.com/kovidgoyal/kitty/kittens/resize_window"
 	"github.com/kovidgoyal/kitty/kittens/show_key"
 	"github.com/kovidgoyal/kitty/kittens/ssh"
 	"github.com/kovidgoyal/kitty/kittens/themes"
-	"github.com/kovidgoyal/kitty/kittens/transfer"
 	"github.com/kovidgoyal/kitty/kittens/unicode_input"
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/cmd/at"
 	"github.com/kovidgoyal/kitty/tools/cmd/atexit"
-	"github.com/kovidgoyal/kitty/tools/cmd/benchmark"
 	"github.com/kovidgoyal/kitty/tools/cmd/domain"
 	"github.com/kovidgoyal/kitty/tools/cmd/edit_in_kitty"
 	"github.com/kovidgoyal/kitty/tools/cmd/mouse_demo"
@@ -61,14 +56,12 @@ func KittyToolEntryPoints(root *cli.Command) {
 	edit_in_kitty.EntryPoint(root)
 	// clipboard
 	clipboard.EntryPoint(root)
-	// dnd
-	dnd.EntryPoint(root)
 	// icat
 	icat.EntryPoint(root)
 	// ssh
 	ssh.EntryPoint(root)
-	// transfer
-	transfer.EntryPoint(root)
+	// dnd, transfer, remote_file, desktop_ui and benchmark
+	add_posix_only_tools(root)
 	// panel
 	panel.EntryPoint(root)
 	// quick_access_terminal
@@ -77,16 +70,12 @@ func KittyToolEntryPoints(root *cli.Command) {
 	resize_window.EntryPoint(root)
 	// broadcast
 	broadcast.EntryPoint(root)
-	// remote_file
-	remote_file.EntryPoint(root)
 	// unicode_input
 	unicode_input.EntryPoint(root)
 	// pager
 	pager.EntryPoint(root)
 	// show_key
 	show_key.EntryPoint(root)
-	// desktop_ui
-	desktop_ui.EntryPoint(root)
 	// mouse_demo
 	root.AddSubCommand(&cli.Command{
 		Name:             "mouse-demo",
@@ -189,5 +178,4 @@ func KittyToolEntryPoints(root *cli.Command) {
 			return
 		},
 	})
-	benchmark.EntryPoint(root)
 }

@@ -8,9 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -20,25 +19,6 @@ const read_size = 1 << 16
 // How often to look for more data in a file that is followed, and the longest
 // wait for a file that is not ready to be read
 var poll_interval = 250 * time.Millisecond
-
-// Wait until f can be read, or for poll_interval. The wait is only so that
-// the CPU is not used while there is no data, so errors are not returned, but
-// still wait so that they do not cause a busy loop.
-func wait_for_data(f *os.File) {
-	// not f.Fd(), as that changes f to blocking mode
-	rc, err := f.SyscallConn()
-	if err == nil {
-		cerr := rc.Control(func(fd uintptr) {
-			_, err = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(poll_interval/time.Millisecond))
-		})
-		if cerr != nil {
-			err = cerr
-		}
-	}
-	if err != nil && !errors.Is(err, unix.EINTR) {
-		time.Sleep(poll_interval)
-	}
-}
 
 // Whether the regular file f is now shorter than what was read of it. The size
 // of a file that is not a regular file has no meaning.
@@ -224,9 +204,9 @@ func read_raw(f *os.File, buf []byte) (data []byte, eof bool, err error) {
 	n, err := f.Read(buf)
 	data = buf[:max(0, n)]
 	switch {
-	case err == nil, errors.Is(err, unix.EINTR):
+	case err == nil, errors.Is(err, syscall.EINTR):
 		return data, false, nil
-	case errors.Is(err, unix.EAGAIN):
+	case errors.Is(err, syscall.EAGAIN):
 		wait_for_data(f)
 		return data, false, nil
 	case errors.Is(err, io.EOF):

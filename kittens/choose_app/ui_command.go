@@ -15,7 +15,6 @@ import (
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 	"github.com/kovidgoyal/kitty/tools/wcswidth"
-	"golang.org/x/sys/unix"
 )
 
 var _ = fmt.Print
@@ -56,7 +55,7 @@ func command_completer(rl func() *readline.Readline) readline.CompleterFunction 
 				mg := ans.AddMatchGroup("Executables")
 				mg.IsFiles = true
 				_ = cli.CompleteFiles(word, func(e *cli.FileEntry) {
-					if e.IsDir || unix.Access(e.Abspath, unix.X_OK) == nil {
+					if e.IsDir || utils.Access(e.Abspath, utils.X_OK) == nil {
 						mg.AddMatch(e.CompletionCandidate)
 					}
 				}, "")
@@ -275,7 +274,7 @@ func program_exists(program string) bool {
 	program = utils.Expanduser(program)
 	if strings.Contains(program, "/") {
 		s, err := os.Stat(program)
-		return err == nil && !s.IsDir() && unix.Access(program, unix.X_OK) == nil
+		return err == nil && !s.IsDir() && utils.Access(program, utils.X_OK) == nil
 	}
 	return utils.Which(program) != ""
 }

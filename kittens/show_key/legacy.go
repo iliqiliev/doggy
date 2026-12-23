@@ -10,8 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
-
-	"golang.org/x/sys/unix"
+	"syscall"
 )
 
 var _ = fmt.Print
@@ -68,7 +67,7 @@ func run_legacy_loop(opts *Options) (err error) {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			if !(errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EBUSY)) {
+			if !(errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EBUSY)) {
 				return err
 			}
 		}

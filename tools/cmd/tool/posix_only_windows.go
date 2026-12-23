@@ -1,0 +1,11 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+package tool
+
+import (
+	"github.com/kovidgoyal/kitty/tools/cli"
+)
+
+// TODO: port dnd, transfer, remote_file and benchmark, which use POSIX file and terminal APIs, to
+// Windows. desktop_ui implements the portals of freedesktop.org.
+func add_posix_only_tools(root *cli.Command) {}

@@ -7,13 +7,15 @@
 #
 #   bin/kitty.exe            the launcher, with the DLLs it and the modules need
 #   bin/kitty-slangc.exe     the shader compiler, with the DLLs of shader-slang
+#   bin/kitten.exe           kitten, if it was built, see build-kitten.py
 #   lib/python3.x/           the standard library of Python
 #   lib/kitty/               kitty's Python code, modules, ConPTY, Mesa and shaders
 #   etc/fonts/               the configuration of fontconfig, found from its DLL
 #
 # Then compiles the shaders by running kitty.exe in Wine, unless --skip-shaders
 # is given, and zips the bundle into build/windows/kitty.zip. Run it after
-# make -C windows fast_data_types modules launcher slangc
+# make -C windows fast_data_types modules launcher slangc, and for kitten,
+# go-code and kitten, which needs the bundle to generate its Go code
 
 import glob
 import os
@@ -88,6 +90,12 @@ def main() -> None:
         shutil.copy2(x, bindir)
     for x in SLANG_DLLS:
         shutil.copy2(os.path.join(build, 'slang', x), bindir)
+    # Go, without DLLs of its own
+    kitten = os.path.join(build, 'kitten.exe')
+    if os.path.exists(kitten):
+        shutil.copy2(kitten, bindir)
+    else:
+        print('kitten.exe was not built, the features of kitty that need it are not available', file=sys.stderr)
     # Python
     pydir = os.path.join(sysroot, 'lib', f'python{PYVER}')
     shutil.copytree(pydir, os.path.join(dest, 'lib', f'python{PYVER}'), ignore=lambda parent, entries: [x for x in entries if x in STDLIB_SKIP])

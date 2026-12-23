@@ -43,7 +43,7 @@ const (
 	max_host_columns, max_host_lines = math.MaxUint16 / host_cell_width, math.MaxUint16 / host_cell_height
 )
 
-func (opts *HostOptions) resolve_screen_size(terminal_size unix.Winsize) {
+func (opts *HostOptions) resolve_screen_size(terminal_size tty.Winsize) {
 	opts.Columns = cmp.Or(opts.Columns, min(max_host_columns, int(terminal_size.Col)), 80)
 	opts.Lines = cmp.Or(opts.Lines, min(max_host_lines, int(terminal_size.Row)), 25)
 }
@@ -145,7 +145,7 @@ func run_host(benchmarks []string) (err error) {
 	defer func() { _ = unix.Close(master) }()
 	// Closed explicitly once the child has started, closing it again here only matters for the errors before that
 	defer func() { _ = slave.Close() }()
-	ws := &unix.Winsize{Row: uint16(host_opts.Lines), Col: uint16(host_opts.Columns), Xpixel: uint16(host_opts.Columns * host_cell_width), Ypixel: uint16(host_opts.Lines * host_cell_height)}
+	ws := &tty.Winsize{Row: uint16(host_opts.Lines), Col: uint16(host_opts.Columns), Xpixel: uint16(host_opts.Columns * host_cell_width), Ypixel: uint16(host_opts.Lines * host_cell_height)}
 	if err = unix.IoctlSetWinsize(master, unix.TIOCSWINSZ, ws); err != nil {
 		return err
 	}
@@ -334,7 +334,7 @@ func host_entry_point(root *cli.Command) {
 				return 1, fmt.Errorf("The number of lines must be between 0 and %d, not: %d", max_host_lines, host_opts.Lines)
 			}
 			if host_opts.Columns == 0 || host_opts.Lines == 0 {
-				var size unix.Winsize
+				var size tty.Winsize
 				if sz, err := tty.GetSize(int(os.Stdout.Fd())); err == nil {
 					size = *sz
 				}

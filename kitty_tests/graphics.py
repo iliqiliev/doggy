@@ -24,7 +24,44 @@ except ImportError:
 png_data = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+P+/HgAFhAJ/wlseKgAAAABJRU5ErkJggg==')
 
 
+# On Windows shared memory objects are named file mappings, which exist while
+# a handle to them is open, so the test keeps them open
+win32_shm_objects: dict[str, tuple[int, object]] = {}
+
+
+def write_shm(name, data):
+    if sys.platform != 'win32':
+        return shm_write(name, data)
+    import _winapi
+    import mmap
+
+    h = _winapi.CreateFileMapping(_winapi.INVALID_HANDLE_VALUE, _winapi.NULL, _winapi.PAGE_READWRITE, 0, len(data), name)
+    m = mmap.mmap(-1, len(data), tagname=name)
+    m.write(data)
+    win32_shm_objects[name] = h, m
+
+
+def assert_shm_deleted(self, name):
+    if sys.platform != 'win32':
+        self.assertRaises(FileNotFoundError, shm_unlink, name)  # check that the object was deleted
+        return
+    # kitty cannot delete it there, it is gone when the handles of the test are closed
+    import _winapi
+
+    h, m = win32_shm_objects.pop(name)
+    m.close()  # type: ignore
+    _winapi.CloseHandle(h)
+
+
 def num_open_fds():
+    if sys.platform == 'win32':  # its handles, which fds are of
+        import ctypes
+
+        n = ctypes.c_ulong()
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.GetProcessHandleCount(ctypes.c_void_p(k.GetCurrentProcess()), ctypes.byref(n))
+        return n.value
     with suppress(OSError):
         return len(os.listdir('/proc/self/fd'))
     return len(os.listdir('/dev/fd'))
@@ -614,9 +651,9 @@ class TestGraphics(BaseTest):
 
         # Test loading from POSIX SHM
         name = '/kitty-test-shm'
-        shm_write(name, random_data)
+        write_shm(name, random_data)
         sl(name, s=1024, v=8, t='s', expecting_data=random_data)
-        self.assertRaises(FileNotFoundError, shm_unlink, name)  # check that file was deleted
+        assert_shm_deleted(self, name)
         s.reset()
         self.assertEqual(g.disk_cache.total_size, 0)
 
@@ -648,9 +685,10 @@ class TestGraphics(BaseTest):
 
         # Only regular files may be read
         with tempfile.TemporaryDirectory(prefix='tty-graphics-protocol-') as tdir:
-            fifo = os.path.join(tdir, 'fifo')
-            os.mkfifo(fifo)
-            self.ae(pl(fifo, s=1024, v=8, t='f'), generic_error, 'Reading from a FIFO was not refused')
+            if hasattr(os, 'mkfifo'):  # not on Windows
+                fifo = os.path.join(tdir, 'fifo')
+                os.mkfifo(fifo)
+                self.ae(pl(fifo, s=1024, v=8, t='f'), generic_error, 'Reading from a FIFO was not refused')
 
             # Neither the existence nor the type of a file may be leaked, so a
             # non-existent file, a directory and a file that is too small must
@@ -673,7 +711,9 @@ class TestGraphics(BaseTest):
 
             # Failing to read a file must not leak the file descriptor opened
             # for it, else a client can exhaust the process wide fd limit
-            paths = (small, tdir, os.path.join(tdir, 'does-not-exist'), fifo)
+            paths: tuple[str, ...] = (small, tdir, os.path.join(tdir, 'does-not-exist'))
+            if hasattr(os, 'mkfifo'):
+                paths += (fifo,)
             for path in paths:
                 pl(path, s=1024, v=8, t='f')  # warm up any lazily opened fds
             before = num_open_fds()
@@ -684,15 +724,15 @@ class TestGraphics(BaseTest):
 
         # A window of a shared memory object with a non page aligned offset
         name = '/kitty-test-shm-offset'
-        shm_write(name, b'x' * 3 + random_data + b'y' * 5)
+        write_shm(name, b'x' * 3 + random_data + b'y' * 5)
         sl(name, s=1024, v=8, t='s', S=len(random_data), O=3, expecting_data=random_data)
-        self.assertRaises(FileNotFoundError, shm_unlink, name)  # check that the object was deleted
+        assert_shm_deleted(self, name)
 
         # A shared memory object truncated to less than the declared size
         name = '/kitty-test-shm-truncated'
-        shm_write(name, random_data[:64])
+        write_shm(name, random_data[:64])
         self.ae(pl(name, s=1024, v=8, t='s', S=len(random_data)), generic_error)
-        self.assertRaises(FileNotFoundError, shm_unlink, name)  # check that the object was deleted
+        assert_shm_deleted(self, name)
 
         # A shared memory object that could not be opened must also be
         # removed, and reported with the same generic error
@@ -724,9 +764,9 @@ class TestGraphics(BaseTest):
         # Names without a leading slash must be accepted, as, for example,
         # sandboxed applications on macOS cannot use a leading slash
         name = 'kitty-test-shm-no-leading-slash'
-        shm_write(name, random_data)
+        write_shm(name, random_data)
         sl(name, s=1024, v=8, t='s', expecting_data=random_data)
-        self.assertRaises(FileNotFoundError, shm_unlink, name)  # check that the object was deleted
+        assert_shm_deleted(self, name)
 
         s.reset()
         self.assertEqual(g.disk_cache.total_size, 0)

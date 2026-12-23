@@ -17,7 +17,7 @@ from kittens.tui.operations import colored, styled
 from .child import cmdline_of_pid
 from .cli import version
 from .colors import theme_colors
-from .constants import extensions_dir, is_macos, is_wayland, kitty_base_dir, kitty_exe, shell_path
+from .constants import extensions_dir, is_macos, is_wayland, is_windows, kitty_base_dir, kitty_exe, shell_path
 from .fast_data_types import (
     Color,
     SingleKey,
@@ -308,7 +308,13 @@ def debug_config(opts: KittyOpts | None = None, global_shortcuts: dict[str, Sing
     out = StringIO()
     p = partial(print, file=out)
     p(version(add_rev=True))
-    p(' '.join(os.uname()))
+    if is_windows:
+        import platform
+
+        u = platform.uname()
+        p(u.system, u.node, u.release, u.version, u.machine)
+    else:
+        p(' '.join(os.uname()))
     if is_macos:
         import subprocess
 
@@ -318,7 +324,7 @@ def debug_config(opts: KittyOpts | None = None, global_shortcuts: dict[str, Sing
         p(idata)
     with suppress(Exception), open('/etc/lsb-release', encoding='utf-8', errors='replace') as f:
         p(f.read().strip())
-    if not is_macos:
+    if not is_macos and not is_windows:
         p('Running under:', green(compositor_name()))
     p(green(f'{gpu_driver_name() or "GPU"}:'), gpu_driver_version_string())
     p(green('Frozen:'), 'True' if getattr(sys, 'frozen', False) else 'False')

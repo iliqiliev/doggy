@@ -108,6 +108,16 @@ def main() -> None:
     num = copy_dll_dependencies(modules + exes + extensions, bindir)
     # fontconfig
     shutil.copytree(os.path.join(sysroot, 'etc', 'fonts'), os.path.join(dest, 'etc', 'fonts'))
+    # The cache of fontconfig in the XDG cache directory, as kitty's own cache,
+    # instead of %LOCALAPPDATA%, which comes first in its configuration
+    fonts_conf = os.path.join(dest, 'etc', 'fonts', 'fonts.conf')
+    with open(fonts_conf) as f:
+        conf = f.read()
+    local_appdata = '\t<cachedir>LOCAL_APPDATA_FONTCONFIG_CACHE</cachedir>\n'
+    if local_appdata not in conf:
+        raise SystemExit(f'The cache directories in {fonts_conf} are not as expected')
+    with open(fonts_conf, 'w') as f:
+        f.write(conf.replace(local_appdata, ''))
     shutil.copy2(os.path.join(src, 'windows', '55-kitty-windows.conf'), os.path.join(dest, 'etc', 'fonts', 'conf.d'))
     print(f'Put kitty, with {num} DLLs, into {dest}')
     if not skip_shaders:

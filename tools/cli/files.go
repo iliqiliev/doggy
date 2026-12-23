@@ -47,7 +47,12 @@ func CompleteFiles(prefix string, callback func(*FileEntry), cwd string) error {
 	// relative prefixes are resolved against cwd, not the process working directory
 	location := utils.Expanduser(prefix)
 	if !filepath.IsAbs(location) {
-		location = filepath.Join(cwd, location)
+		if filepath.VolumeName(location) == "" && location != "" && os.IsPathSeparator(location[0]) {
+			// on Windows, a path from the root of the drive of cwd
+			location = filepath.VolumeName(cwd) + location
+		} else {
+			location = filepath.Join(cwd, location)
+		}
 	}
 	base_dir := ""
 	joinable_prefix := ""

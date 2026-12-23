@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -58,8 +59,9 @@ func TestCompleteFiles(t *testing.T) {
 				e[i] = x
 			} else {
 				e[i] = filepath.Join(tdir, x)
-				if strings.HasSuffix(x, utils.Sep) {
-					e[i] += utils.Sep
+				// directories end with a slash, on Windows too
+				if strings.HasSuffix(x, "/") {
+					e[i] += "/"
 				}
 			}
 		}
@@ -95,7 +97,7 @@ func TestCompleteFiles(t *testing.T) {
 		prefix := utils.Sep + name[:1]
 		found := false
 		CompleteFiles(prefix, func(entry *FileEntry) {
-			found = found || strings.TrimSuffix(entry.CompletionCandidate, utils.Sep) == utils.Sep+name
+			found = found || strings.TrimSuffix(entry.CompletionCandidate, "/") == utils.Sep+name
 		}, "")
 		if !found {
 			t.Fatalf("Did not get %#v as a completion candidate for prefix: %#v", utils.Sep+name, prefix)
@@ -125,6 +127,7 @@ func TestCompleteFiles(t *testing.T) {
 	test_with_cwd("./sessions/w", cdir, "./sessions/work.kitty-session")
 	test_with_cwd("../sessions/w", filepath.Join(cdir, "sessions"), "../sessions/work.kitty-session")
 	t.Setenv("HOME", cdir)
+	t.Setenv("USERPROFILE", cdir) // the home of Windows
 	test_with_cwd("~/sessions/w", tdir, "~/sessions/work.kitty-session")
 	// a relative cwd, such as a config directory from a relative XDG_CONFIG_HOME, is relative to the process cwd
 	if err := os.Chdir(filepath.Dir(cdir)); err != nil {
@@ -183,11 +186,13 @@ func TestCompleteExecutables(t *testing.T) {
 	os.Mkdir(filepath.Join(tdir, "one"), 0700)
 	os.Mkdir(filepath.Join(tdir, "two"), 0700)
 
-	create("", "not-in-path", 0700)
-	create("one", "one-exec", 0700)
+	// on Windows files are executable by their extension
+	ext := utils.IfElse(runtime.GOOS == "windows", ".exe", "")
+	create("", "not-in-path"+ext, 0700)
+	create("one", "one-exec"+ext, 0700)
 	create("one", "one-not-exec", 0600)
-	create("two", "two-exec", 0700)
-	os.Symlink(filepath.Join(tdir, "two", "two-exec"), filepath.Join(tdir, "one", "s"))
+	create("two", "two-exec"+ext, 0700)
+	os.Symlink(filepath.Join(tdir, "two", "two-exec"+ext), filepath.Join(tdir, "one", "s"+ext))
 	os.Symlink(filepath.Join(tdir, "one", "one-not-exec"), filepath.Join(tdir, "one", "n"))
 	// A symlink to a directory passes the X_OK check, so it must not be offered as a command.
 	os.Mkdir(filepath.Join(tdir, "two", "subdir"), 0700)
@@ -205,7 +210,7 @@ func TestCompleteExecutables(t *testing.T) {
 			t.Fatalf("Did not get expected completion candidates for prefix: %#v\nExpected: %#v\nActual:   %#v", prefix, expected, actual)
 		}
 	}
-	test_candidates("", "one-exec", "two-exec", "s")
-	test_candidates("o", "one-exec")
+	test_candidates("", "one-exec"+ext, "two-exec"+ext, "s"+ext)
+	test_candidates("o", "one-exec"+ext)
 	test_candidates("x")
 }

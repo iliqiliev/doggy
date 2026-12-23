@@ -14,6 +14,19 @@ import (
 
 var _ = fmt.Print
 
+// The separator of the paths of completions, / on Windows too, since the
+// shells that use them treat \ as an escape character there. Either one is
+// accepted in the word being completed.
+const completion_sep = "/"
+
+func last_index_of_sep(s string) int {
+	return strings.LastIndexFunc(s, func(r rune) bool { return r < 128 && os.IsPathSeparator(uint8(r)) })
+}
+
+func ends_with_sep(s string) bool {
+	return s != "" && os.IsPathSeparator(s[len(s)-1])
+}
+
 type FileEntry struct {
 	Name, CompletionCandidate, Abspath string
 	Mode                               os.FileMode
@@ -55,11 +68,11 @@ func CompleteFiles(prefix string, callback func(*FileEntry), cwd string) error {
 		base_dir = cwd
 		joinable_prefix = ""
 	default:
-		if strings.HasSuffix(prefix, utils.Sep) {
+		if ends_with_sep(prefix) {
 			base_dir = location
 			joinable_prefix = prefix
 		} else {
-			idx := strings.LastIndex(prefix, utils.Sep)
+			idx := last_index_of_sep(prefix)
 			if idx > -1 {
 				joinable_prefix = prefix[:idx+1]
 				base_dir = filepath.Dir(location)
@@ -100,7 +113,7 @@ func CompleteFiles(prefix string, callback func(*FileEntry), cwd string) error {
 			data.IsEmptyDir = err != nil || len(subentries) == 0
 		}
 		if data.IsDir {
-			data.CompletionCandidate += utils.Sep
+			data.CompletionCandidate += completion_sep
 		}
 		callback(&data)
 	}

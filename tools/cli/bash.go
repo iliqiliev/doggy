@@ -50,7 +50,7 @@ func bash_output_serializer(completions []*Completions, shell_state map[string]s
 			if mg.IsFiles {
 				f("compopt -o filenames")
 				for _, m := range mg.Matches {
-					if strings.HasSuffix(m.Word, utils.Sep) {
+					if ends_with_sep(m.Word) {
 						m.Word = m.Word[:len(m.Word)-1]
 					}
 				}

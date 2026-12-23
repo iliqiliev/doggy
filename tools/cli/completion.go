@@ -28,8 +28,8 @@ func (self *MatchGroup) remove_common_prefix() string {
 	if self.IsFiles {
 		if len(self.Matches) > 1 {
 			lcp := self.longest_common_prefix()
-			if strings.Contains(lcp, utils.Sep) {
-				lcp = lcp[:strings.LastIndex(lcp, utils.Sep)+1]
+			if idx := last_index_of_sep(lcp); idx > -1 {
+				lcp = lcp[:idx+1]
 				self.remove_prefix_from_all_matches(lcp)
 				return lcp
 			}

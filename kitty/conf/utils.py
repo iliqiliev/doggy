@@ -317,12 +317,13 @@ def parse_line(
             from pathlib import Path
 
             base, pattern = base_path_for_includes, val
-            if os.path.isabs(val):
-                # Path.glob() only accepts relative patterns
-                base, pattern = os.sep, val.lstrip(os.sep)
+            if anchor := Path(val).anchor:
+                # Path.glob() only accepts relative patterns, so they are
+                # relative to the root, or the drive on Windows
+                base, pattern = anchor, val[len(anchor) :].lstrip('/' + os.sep)
             try:
                 vals = tuple(str(x) for x in sorted(Path(base).glob(pattern)))
-            except ValueError as e:
+            except (ValueError, NotImplementedError) as e:
                 log_error(f'Ignoring invalid globinclude pattern: {val!r} with error: {e}')
                 return
         elif key == 'envinclude':

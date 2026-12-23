@@ -146,11 +146,15 @@ func glob_components(dir string, components []string, matches []string) []string
 // absolute, sorted by path components, the same as sorted() in Python.
 func glob_include(base_dir, pattern string) []string {
 	// a trailing slash matches only directories, which cannot be included
-	if strings.HasSuffix(pattern, "/") {
+	if strings.HasSuffix(pattern, "/") || strings.HasSuffix(pattern, string(filepath.Separator)) {
 		return nil
 	}
-	if filepath.IsAbs(pattern) {
-		base_dir = "/"
+	// Windows accepts forward slashes, its paths are matched with them
+	base_dir, pattern = filepath.ToSlash(base_dir), filepath.ToSlash(pattern)
+	if filepath.IsAbs(pattern) || strings.HasPrefix(pattern, "/") {
+		// relative to the root, or to the drive on Windows
+		vol := filepath.VolumeName(pattern)
+		base_dir, pattern = vol+"/", pattern[len(vol):]
 	}
 	components := slices.DeleteFunc(strings.Split(pattern, "/"), func(x string) bool { return x == "" || x == "." })
 	if len(components) == 0 {
@@ -163,5 +167,9 @@ func glob_include(base_dir, pattern string) []string {
 	slices.SortFunc(matches, func(a, b string) int {
 		return slices.Compare(strings.Split(a, "/"), strings.Split(b, "/"))
 	})
-	return slices.Compact(matches)
+	matches = slices.Compact(matches)
+	for i, m := range matches {
+		matches[i] = filepath.FromSlash(m)
+	}
+	return matches
 }

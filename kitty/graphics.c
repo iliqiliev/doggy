@@ -3823,6 +3823,18 @@ W(shm_unlink) {
     }
     Py_RETURN_NONE;
 }
+#else
+// Present, so that the tests can be imported, the tests of shared memory fail
+W(shm_write) {
+    (void)args;
+    errno = ENOSYS;
+    return PyErr_SetFromErrno(PyExc_OSError);
+}
+W(shm_unlink) {
+    (void)args;
+    errno = ENOSYS;
+    return PyErr_SetFromErrno(PyExc_OSError);
+}
 #endif // _WIN32
 
 PyObject *
@@ -3939,9 +3951,7 @@ pycreate_canvas(PyObject *self UNUSED, PyObject *args) {
 }
 
 static PyMethodDef module_methods[] = {
-#ifndef _WIN32
     M(shm_write, METH_VARARGS), M(shm_unlink, METH_VARARGS),
-#endif
     M(create_canvas, METH_VARARGS), {NULL, NULL, 0, NULL} /* Sentinel */
 };
 

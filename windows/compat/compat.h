@@ -89,3 +89,9 @@ typedef struct {
     void *si_addr;
     union sigval si_value;
 } siginfo_t;
+
+// open() as POSIX code expects it: paths are UTF-8, files are binary unless
+// _O_TEXT is given, and other processes can read, write, rename and delete
+// the file while it is open. The open() of the C runtime allows none of these.
+int compat_open(const char *path, int flags, ...);
+#define open(...) compat_open(__VA_ARGS__)

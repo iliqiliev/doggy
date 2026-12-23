@@ -456,6 +456,19 @@ py_shm_unlink(PyObject UNUSED *self, PyObject *args) {
     if (shm_unlink(name) != 0) return PyErr_SetFromErrnoWithFilenameObject(PyExc_OSError, PyTuple_GET_ITEM(args, 0));
     Py_RETURN_NONE;
 }
+#else
+// Present on Windows too, so that the code using them can be imported there
+static PyObject *
+not_on_windows(PyObject *self UNUSED, PyObject *args UNUSED) {
+    errno = ENOSYS;
+    return PyErr_SetFromErrno(PyExc_OSError);
+}
+#define open_tty not_on_windows
+#define normal_tty not_on_windows
+#define raw_tty not_on_windows
+#define close_tty not_on_windows
+#define py_shm_open not_on_windows
+#define py_shm_unlink not_on_windows
 #endif // _WIN32
 
 static PyObject *
@@ -850,12 +863,10 @@ static PyMethodDef module_methods[] = {
     {"get_config_dir", (PyCFunction)py_get_config_dir, METH_NOARGS, ""},
     {"wcswidth", (PyCFunction)wcswidth_std, METH_O, ""},
     {"makedirs", py_makedirs, METH_VARARGS, ""},
-#ifndef _WIN32
     {"open_tty", open_tty, METH_VARARGS, ""},
     {"normal_tty", normal_tty, METH_VARARGS, ""},
     {"raw_tty", raw_tty, METH_VARARGS, ""},
     {"close_tty", close_tty, METH_VARARGS, ""},
-#endif
     {"set_iutf8_fd", (PyCFunction)pyset_iutf8, METH_VARARGS, ""},
     {"base64_encode", (PyCFunction)(void (*)(void))(pybase64_encode), METH_FASTCALL, ""},
     {"base64_encode_into", (PyCFunction)base64_encode_into, METH_VARARGS, ""},
@@ -868,10 +879,8 @@ static PyMethodDef module_methods[] = {
     {"stdin_stream_write", (PyCFunction)cm_stdin_stream_write, METH_VARARGS, ""},
     {"stdin_stream_close", (PyCFunction)cm_stdin_stream_close, METH_O, ""},
     {"locale_is_valid", (PyCFunction)locale_is_valid, METH_VARARGS, ""},
-#ifndef _WIN32
     {"shm_open", (PyCFunction)py_shm_open, METH_VARARGS, ""},
     {"shm_unlink", (PyCFunction)py_shm_unlink, METH_VARARGS, ""},
-#endif
     {"wrapped_kitten_names", (PyCFunction)wrapped_kittens, METH_NOARGS, ""},
     {"terminfo_data", (PyCFunction)py_terminfo_data, METH_NOARGS, ""},
     {"monotonic", (PyCFunction)py_monotonic, METH_NOARGS, ""},

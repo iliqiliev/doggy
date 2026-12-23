@@ -11,12 +11,18 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <io.h>
+#include <stdarg.h>
 
 static int
 set_errno_from_last_error(void) {
     switch (GetLastError()) {
         case ERROR_FILE_NOT_FOUND:
-        case ERROR_PATH_NOT_FOUND: errno = ENOENT; break;
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_NAME: errno = ENOENT; break;
+        case ERROR_FILE_EXISTS:
+        case ERROR_ALREADY_EXISTS: errno = EEXIST; break;
+        case ERROR_FILENAME_EXCED_RANGE: errno = ENAMETOOLONG; break;
+        case ERROR_NO_UNICODE_TRANSLATION: errno = EILSEQ; break;
         case ERROR_ACCESS_DENIED:
         case ERROR_SHARING_VIOLATION: errno = EACCES; break;
         case ERROR_INVALID_HANDLE: errno = EBADF; break;
@@ -92,6 +98,54 @@ explicit_bzero(void *s, size_t n) {
 }
 
 // Files {{{
+int
+compat_open(const char *path, int flags, ...) {
+    int mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
+    }
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (n <= 0) return set_errno_from_last_error();
+    WCHAR *wpath = malloc(n * sizeof(WCHAR));
+    if (!wpath) {
+        errno = ENOMEM;
+        return -1;
+    }
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, n);
+    DWORD access = 0, disposition, attrs = FILE_ATTRIBUTE_NORMAL;
+    switch (flags & (_O_RDONLY | _O_WRONLY | _O_RDWR)) {
+        case _O_WRONLY: access = GENERIC_WRITE; break;
+        case _O_RDWR: access = GENERIC_READ | GENERIC_WRITE; break;
+        default: access = GENERIC_READ; break;
+    }
+    if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) disposition = CREATE_NEW;
+    else if ((flags & (O_CREAT | O_TRUNC)) == (O_CREAT | O_TRUNC)) disposition = CREATE_ALWAYS;
+    else if (flags & O_CREAT) disposition = OPEN_ALWAYS;
+    else if (flags & O_TRUNC) disposition = TRUNCATE_EXISTING;
+    else disposition = OPEN_EXISTING;
+    if ((flags & O_CREAT) && !(mode & _S_IWRITE)) attrs = FILE_ATTRIBUTE_READONLY;
+    if (flags & _O_SHORT_LIVED) attrs = FILE_ATTRIBUTE_TEMPORARY;
+    if (flags & _O_TEMPORARY) {
+        attrs |= FILE_FLAG_DELETE_ON_CLOSE;
+        access |= DELETE;
+    }
+    SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .bInheritHandle = !(flags & _O_NOINHERIT)};
+    HANDLE h = CreateFileW(wpath, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, disposition, attrs, NULL);
+    free(wpath);
+    if (h == INVALID_HANDLE_VALUE) return set_errno_from_last_error();
+    const int fd = _open_osfhandle((intptr_t)h, flags & (_O_APPEND | _O_RDONLY | _O_TEXT));
+    if (fd < 0) {
+        CloseHandle(h);
+        errno = EMFILE;
+        return -1;
+    }
+    if (!(flags & _O_TEXT)) _setmode(fd, _O_BINARY);
+    return fd;
+}
+
 ssize_t
 readlink(const char *path, char *buf, size_t sz) {
     (void)path; (void)buf; (void)sz;

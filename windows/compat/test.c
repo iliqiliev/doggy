@@ -7,6 +7,7 @@
 #include "compat.h"
 #include "dlfcn.h"
 #include "sys/mman.h"
+#include <windows.h>
 
 static int failures = 0;
 #define check(x)                                                             \
@@ -52,6 +53,31 @@ main(void) {
     check(access(tmp, F_OK) == 0);
     close(fd);
     check(access(tmp, F_OK) != 0);
+    // open() as POSIX code expects it
+    const char *uname = "compat-test-\xd0\x97\xd0\xb4\xd1\x80\xd0\xb0\xd0\xb2\xd0\xb5\xd0\xb9"; // Здравей, in UTF-8
+    fd = open(uname, O_CREAT | O_EXCL | O_RDWR, 0600);
+    check(fd > -1);
+    check(write(fd, "a\nb", 3) == 3); // binary by default
+    check(open(uname, O_CREAT | O_EXCL | O_RDWR, 0600) == -1 && errno == EEXIST);
+    int fd2 = open(uname, O_RDONLY); // while it is open for writing
+    check(fd2 > -1 && read(fd2, buf, sizeof(buf)) == 3 && memcmp(buf, "a\nb", 3) == 0);
+    close(fd2);
+    WCHAR wname[64];
+    MultiByteToWideChar(CP_UTF8, 0, uname, -1, wname, 64);
+    check(GetFileAttributesW(wname) != INVALID_FILE_ATTRIBUTES); // the name is right
+    check(unlink(uname) == 0); // while it is open
+    close(fd);
+    check(GetFileAttributesW(wname) == INVALID_FILE_ATTRIBUTES);
+    check(open("compat-test-missing", O_RDONLY) == -1 && errno == ENOENT);
+    // A file a client keeps open, deleted when it closes it, as Python's NamedTemporaryFile does
+    fd = open("compat-test-tmp", O_CREAT | O_RDWR | _O_TEMPORARY, 0600);
+    check(fd > -1 && write(fd, "x", 1) == 1);
+    fd2 = open("compat-test-tmp", O_RDONLY);
+    check(fd2 > -1 && read(fd2, buf, 1) == 1 && buf[0] == 'x');
+    close(fd2);
+    close(fd);
+    check(access("compat-test-tmp", F_OK) != 0);
+
     explicit_bzero(buf, sizeof(buf));
     check(buf[0] == 0 && buf[sizeof(buf) - 1] == 0);
 

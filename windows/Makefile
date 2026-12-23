@@ -9,9 +9,14 @@ $(OUT)/%.exe: %.c Makefile
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -static -o $@ $<
 
-$(OUT)/compat-test.exe: compat/test.c compat/compat.c $(wildcard compat/*.h compat/sys/*.h) Makefile
+# The manifest that makes UTF-8 the code page of kitty's programs
+$(OUT)/utf8.res.o: utf8.rc utf8.manifest
 	mkdir -p $(OUT)
-	$(CC) $(filter-out -municode,$(CFLAGS)) -D_FILE_OFFSET_BITS=64 -Icompat -static -o $@ compat/test.c compat/compat.c -lbcrypt
+	x86_64-w64-mingw32-windres -O coff -o $@ utf8.rc
+
+$(OUT)/compat-test.exe: compat/test.c compat/compat.c $(OUT)/utf8.res.o $(wildcard compat/*.h compat/sys/*.h) Makefile
+	mkdir -p $(OUT)
+	$(CC) $(filter-out -municode,$(CFLAGS)) -D_FILE_OFFSET_BITS=64 -Icompat -static -o $@ compat/test.c compat/compat.c $(OUT)/utf8.res.o -lbcrypt
 
 $(OUT)/win32-test.exe: win32-test.c ../kitty/win32.c ../kitty/win32.h $(wildcard compat/*.h compat/sys/*.h) Makefile
 	mkdir -p $(OUT)
@@ -52,7 +57,11 @@ PKG_CONFIG = PKG_CONFIG_LIBDIR=$(SYSROOT)/lib/pkgconfig pkg-config --define-pref
 KITTY_PKGS = python3-embed harfbuzz fribidi cairo-fc libbrotlidec libpng lcms2 libcrypto libxxhash fontconfig freetype2 zlib gnurx
 KITTY_VERSION := $(shell cd .. && python3 -c 'import setup; print(*setup.version)')
 space := $(subst ,, )
-KITTY_CFLAGS = -std=c11 -O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-format -Wno-format-extra-args -Wstrict-prototypes \
+# GCC aligns the stack to only 16 bytes on Windows, yet uses aligned moves for
+# the 32 and 64 byte vectors of AVX it puts there, which crash, see
+# https://gcc.gnu.org/bugzilla/show_bug.cgi?id=54412 The assembler makes
+# all such moves unaligned, which are as fast for aligned data.
+KITTY_CFLAGS = -Wa,-muse-unaligned-vector-move -std=c11 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -Wno-format -Wno-format-extra-args -Wstrict-prototypes \
 	-fwrapv -pthread -mno-ms-bitfields -fvisibility=hidden -D_GNU_SOURCE -D_WIN32_WINNT=0x0A00 -DNTDDI_VERSION=0x0A00000C -DNDEBUG \
 	-D_FILE_OFFSET_BITS=64 -DBASE64_STATIC_DEFINE -include compat/compat.h -Icompat -I.. -I../kitty -I../3rdparty/base64 \
 	$(shell $(PKG_CONFIG) --cflags $(KITTY_PKGS)) -I$(SYSROOT)/include

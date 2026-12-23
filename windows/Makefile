@@ -38,6 +38,25 @@ $(OUT)/window-test.exe: window-test.c $(WINDOW_SOURCES) $(wildcard ../glfw/*.h .
 		-mno-ms-bitfields -D_FILE_OFFSET_BITS=64 -D_GLFW_WIN32 -include compat/compat.h -Icompat -I.. -I../glfw \
 		-static -o $@ window-test.c $(WINDOW_SOURCES) -lgdi32 -limm32 -ldwmapi -lbcrypt
 
+# The modules kitty loads at runtime, see glfw_path() and gpu_driver_path() in
+# kitty/constants.py. The OpenGL driver looks for Mesa, for software rendering,
+# in a mesa folder next to it.
+GLFW_WIN32_SOURCES = $(filter ../glfw/%,$(WINDOW_SOURCES)) compat/compat.c
+OPENGL_SOURCES = $(filter ../gpu/%,$(WINDOW_SOURCES)) compat/compat.c
+MODULE_CFLAGS = $(filter-out -municode,$(CFLAGS)) -g -Wno-missing-field-initializers -Wno-format -Wno-format-extra-args \
+	-mno-ms-bitfields -fvisibility=hidden -D_FILE_OFFSET_BITS=64 -include compat/compat.h -Icompat -I..
+
+$(OUT)/kitty/glfw-win32.dll: $(GLFW_WIN32_SOURCES) $(wildcard ../glfw/*.h compat/*.h compat/sys/*.h) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(MODULE_CFLAGS) -D_GLFW_WIN32 -D_GLFW_BUILD_DLL -I../glfw -shared -static -o $@ $(GLFW_WIN32_SOURCES) \
+		-lgdi32 -limm32 -ldwmapi -lbcrypt
+
+$(OUT)/kitty/opengl.dll: $(OPENGL_SOURCES) $(wildcard ../gpu/*.h ../gpu/opengl/*.h compat/*.h compat/sys/*.h) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(MODULE_CFLAGS) -shared -static -o $@ $(OPENGL_SOURCES) -lgdi32 -lbcrypt
+
+modules: $(OUT)/kitty/glfw-win32.dll $(OUT)/kitty/opengl.dll
+
 # With Mesa for software rendering, if fetch-deps.py mesa was run
 window-test: $(OUT)/window-test.exe
 	rm -f $(OUT)/window-test.zip
@@ -122,6 +141,6 @@ $(SLANGC_DIR)/kitty-slangc.exe: ../kitty/launcher/slangc.cpp $(OUT)/utf8.res.o M
 slangc: $(SLANGC_DIR)/kitty-slangc.exe
 
 clean:
-	rm -f $(OUT)/*.exe $(KITTY_OBJECTS) $(OUT)/kitty/fast_data_types.pyd $(SLANGC_DIR)/kitty-slangc.exe
+	rm -f $(OUT)/*.exe $(KITTY_OBJECTS) $(OUT)/kitty/fast_data_types.pyd $(SLANGC_DIR)/kitty-slangc.exe $(OUT)/kitty/glfw-win32.dll $(OUT)/kitty/opengl.dll
 
-.PHONY: all probe window-test fast_data_types slangc clean
+.PHONY: all probe window-test fast_data_types slangc modules clean

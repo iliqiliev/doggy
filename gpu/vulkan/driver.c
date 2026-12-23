@@ -550,7 +550,7 @@ get_capabilities(void *driver, GPUCapabilities *ans) {
 }
 // }}}
 
-__attribute__((visibility("default"))) bool
+KITTY_GPU_DRIVER_EXPORT bool
 kitty_gpu_driver_load(uint32_t api_version, const GPUDriverInitParams *params, GPUDriverAPI *api, void **driver, char *errbuf, size_t errbuf_size) {
     if (api_version != KITTY_GPU_API_VERSION) {
         snprintf(errbuf, errbuf_size, "The Vulkan driver supports GPU API version %u but version %u was requested", KITTY_GPU_API_VERSION, api_version);

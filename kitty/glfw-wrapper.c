@@ -494,6 +494,9 @@ load_glfw(const char* path) {
     *(void **) (&glfwCocoaSetWindowResizeCallback_impl) = dlsym(handle, "glfwCocoaSetWindowResizeCallback");
     if (glfwCocoaSetWindowResizeCallback_impl == NULL) dlerror(); // clear error indicator
 
+    *(void **) (&glfwGetWin32Window_impl) = dlsym(handle, "glfwGetWin32Window");
+    if (glfwGetWin32Window_impl == NULL) dlerror(); // clear error indicator
+
     *(void **) (&glfwGetX11Display_impl) = dlsym(handle, "glfwGetX11Display");
     if (glfwGetX11Display_impl == NULL) dlerror(); // clear error indicator
 

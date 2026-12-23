@@ -52,6 +52,8 @@ static void
 native_window_for_gpu(GLFWwindow *w, GPUNativeWindow *ans) {
 #ifdef __APPLE__
     *ans = (GPUNativeWindow){.platform = GPU_PLATFORM_COCOA, .handle = w ? glfwGetCocoaView(w) : NULL};
+#elif defined(_WIN32)
+    *ans = (GPUNativeWindow){.platform = GPU_PLATFORM_WIN32, .handle = w ? glfwGetWin32Window(w) : NULL};
 #else
     if (global_state.is_wayland) {
         *ans = (GPUNativeWindow){.platform = GPU_PLATFORM_WAYLAND, .display = glfwGetWaylandDisplay(), .handle = w ? glfwGetWaylandWindow(w) : NULL};
@@ -3203,6 +3205,8 @@ glfw_init(PyObject UNUSED *self, PyObject *args) {
         // module, which exports only the functions of its own platform.
 #ifdef __APPLE__
         const GPUNativeWindow display = {.platform = GPU_PLATFORM_COCOA};
+#elif defined(_WIN32)
+        const GPUNativeWindow display = {.platform = GPU_PLATFORM_WIN32};
 #else
         void *wl_display = glfwGetWaylandDisplay ? glfwGetWaylandDisplay() : NULL;
         // On X11, render frames need the Present extension, see glfwX11RequestFrameEvent()

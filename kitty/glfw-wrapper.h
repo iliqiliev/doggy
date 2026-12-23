@@ -2441,6 +2441,10 @@ typedef GLFWcocoarenderframefun (*glfwCocoaSetWindowResizeCallback_func)(GLFWwin
 GFW_EXTERN glfwCocoaSetWindowResizeCallback_func glfwCocoaSetWindowResizeCallback_impl;
 #define glfwCocoaSetWindowResizeCallback glfwCocoaSetWindowResizeCallback_impl
 
+typedef void* (*glfwGetWin32Window_func)(GLFWwindow*);
+GFW_EXTERN glfwGetWin32Window_func glfwGetWin32Window_impl;
+#define glfwGetWin32Window glfwGetWin32Window_impl
+
 typedef void* (*glfwGetX11Display_func)(void);
 GFW_EXTERN glfwGetX11Display_func glfwGetX11Display_impl;
 #define glfwGetX11Display glfwGetX11Display_impl

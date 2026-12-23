@@ -55,6 +55,12 @@
 
 #define KITTY_GPU_API_VERSION 7u
 #define KITTY_GPU_DRIVER_ENTRY_POINT "kitty_gpu_driver_load"
+// How drivers export KITTY_GPU_DRIVER_ENTRY_POINT
+#ifdef _WIN32
+#define KITTY_GPU_DRIVER_EXPORT __declspec(dllexport)
+#else
+#define KITTY_GPU_DRIVER_EXPORT __attribute__((visibility("default")))
+#endif
 #define GPU_NULL_HANDLE ((uint64_t)0)
 
 typedef uint64_t gpu_texture_t;

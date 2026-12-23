@@ -30,6 +30,7 @@ from .constants import (
     is_macos,
     is_quick_access_terminal_app,
     is_wayland,
+    is_windows,
     kitten_exe,
     kitty_exe,
     launched_by_launch_services,
@@ -131,7 +132,7 @@ def init_glfw_module(
 
 
 def init_glfw(opts: Options, debug_keyboard: bool = False, debug_rendering: bool = False) -> str:
-    glfw_module = 'cocoa' if is_macos else ('wayland' if is_wayland(opts) else 'x11')
+    glfw_module = 'cocoa' if is_macos else 'win32' if is_windows else ('wayland' if is_wayland(opts) else 'x11')
     init_glfw_module(glfw_module, debug_keyboard, debug_rendering, wayland_enable_ime=opts.wayland_enable_ime, gpu_drivers=opts.gpu_driver)
     return glfw_module
 

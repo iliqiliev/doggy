@@ -238,14 +238,18 @@ standard_sound_names = {
 }
 
 
+# The extension of the modules kitty loads itself, the GLFW modules and GPU drivers
+module_ext = '.dll' if is_windows else '.so'
+
+
 def glfw_path(module: str) -> str:
     prefix = 'kitty.' if getattr(sys, 'frozen', False) else ''
-    return os.path.join(extensions_dir, f'{prefix}glfw-{module}.so')
+    return os.path.join(extensions_dir, f'{prefix}glfw-{module}{module_ext}')
 
 
 def gpu_driver_path(driver: str = 'opengl') -> str:
     prefix = 'kitty.' if getattr(sys, 'frozen', False) else ''
-    return os.path.join(extensions_dir, f'{prefix}{driver}.so')
+    return os.path.join(extensions_dir, f'{prefix}{driver}{module_ext}')
 
 
 # The drivers that can render using a software renderer, used for the software

@@ -11,6 +11,7 @@ import (
 	"github.com/kovidgoyal/kitty/kittens/transfer"
 	"github.com/kovidgoyal/kitty/tools/cli"
 	"github.com/kovidgoyal/kitty/tools/cmd/benchmark"
+	"github.com/kovidgoyal/kitty/tools/cmd/domain"
 )
 
 // The tools that are not yet ported to Windows
@@ -25,4 +26,6 @@ func add_posix_only_tools(root *cli.Command) {
 	desktop_ui.EntryPoint(root)
 	// benchmark
 	benchmark.EntryPoint(root)
+	// domain
+	domain.EntryPoint(root)
 }

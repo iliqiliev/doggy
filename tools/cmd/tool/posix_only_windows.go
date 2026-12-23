@@ -10,8 +10,9 @@ import (
 	"github.com/kovidgoyal/kitty/tools/cmd/benchmark"
 )
 
-// desktop_ui, which implements the portals of freedesktop.org, is not built
-// for Windows
+// desktop_ui, which implements the portals of freedesktop.org, and domain,
+// whose daemon passes file descriptors over UNIX sockets, are not built for
+// Windows
 func add_posix_only_tools(root *cli.Command) {
 	// dnd
 	dnd.EntryPoint(root)

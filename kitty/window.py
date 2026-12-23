@@ -1072,6 +1072,19 @@ class GlobalWatchers:
 global_watchers = GlobalWatchers()
 
 
+def shell_quote_function_for(window: Any) -> Callable[[str], str]:
+    # The function to quote text for the shell at the prompt of the window
+    if is_windows and (child := getattr(window, 'child', None)) is not None:
+        cmdline = child.foreground_cmdline
+        if cmdline and os.path.basename(cmdline[0]).lower().removesuffix('.exe') in ('powershell', 'pwsh'):
+            from .utils import powershell_quote
+
+            return powershell_quote
+    import shlex
+
+    return shlex.quote
+
+
 class Window:
     window_custom_type: str = ''
     is_resize_overlay: bool = False
@@ -3000,18 +3013,6 @@ class Window:
         self.clipboard_request_manager.send_paste_event(is_primary_selection)
         return True
 
-    def shell_quote_function(self) -> Callable[[str], str]:
-        # The function to quote text for the shell at the prompt
-        if is_windows:
-            cmdline = self.child.foreground_cmdline
-            if cmdline and os.path.basename(cmdline[0]).lower().removesuffix('.exe') in ('powershell', 'pwsh'):
-                from .utils import powershell_quote
-
-                return powershell_quote
-        import shlex
-
-        return shlex.quote
-
     def paste_with_actions(self, text: str, from_drop: bool = False, is_uri_list: bool = False) -> None:
         if self.destroyed or not text:
             return
@@ -3021,7 +3022,7 @@ class Window:
             if not text:
                 return
         if 'quote-urls-at-prompt' in opts.paste_actions and self.at_prompt:
-            quote = self.shell_quote_function()
+            quote = shell_quote_function_for(self)
             if is_uri_list:
                 urls = text.splitlines(keepends=False)
                 text = ' '.join(map(quote, urls))

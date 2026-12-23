@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
 from .config import atomic_save
-from .constants import cache_dir, clear_handled_signals, kitten_exe
+from .constants import cache_dir, clear_handled_signals, is_windows, kitten_exe
 from .fast_data_types import (
     GLFW_FKEY_ENTER,
     GLFW_FKEY_KP_ENTER,
@@ -325,6 +325,10 @@ class Domain:
             # It fails if the user is needed, so it is replaced now that they want to connect
             self.abandon_attempt()
         self.connecting = True
+        if is_windows:
+            # The daemon passes file descriptors over UNIX sockets, which Windows cannot do
+            add_timer(partial(self.starting_failed, _('Domains are not supported on Windows')), 0, False)
+            return
         if self.is_remote:
             self.connect_to_other_computer()
             return

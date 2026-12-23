@@ -153,6 +153,10 @@ bool win32_pty_resize(int pty_fd, unsigned cols, unsigned rows);
 // WNOHANG does, or 0 if none has exited since the last call. Exit codes over
 // 255 are reported as 255.
 pid_t win32_reap_child(int *status);
+// Reports the exit of a process that kitty did not start in ConPTY, such as
+// that of a background program, as win32_reap_child() does, for monitor_pid().
+// already_gone is set when no process with the pid exists any more.
+bool win32_watch_process(unsigned long pid, bool *already_gone);
 // Describes the error of the last failed call, for messages to the user
 const char *win32_last_error_message(void);
 // }}}

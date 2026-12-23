@@ -1688,6 +1688,9 @@ add_reaped_pid(pid_t pid, int status) {
     }
 }
 
+static void mark_monitored_pids(pid_t pid, int status);
+
+#ifndef _WIN32 // see monitor_pid()
 static bool
 report_if_already_reaped(pid_t pid) {
     // a running process can have the pid of one that was reaped earlier
@@ -1702,12 +1705,43 @@ report_if_already_reaped(pid_t pid) {
     }
     return false;
 }
+#endif
 
 static PyObject *
 monitor_pid(PyObject *self UNUSED, PyObject *args) {
     int pid;
-    bool ok = true, already_reaped = false;
     if (!PyArg_ParseTuple(args, "i", &pid)) return NULL;
+#ifdef _WIN32
+    // Nothing reaps the processes kitty did not start, their exit is watched
+    // for from now on, and reported even if it has happened already, as long
+    // as a handle to the process keeps it around, as subprocess.Popen does
+    bool gone = false;
+    children_mutex(lock);
+    if (monitored_pids_count >= arraysz(monitored_pids)) {
+        children_mutex(unlock);
+        PyErr_SetString(PyExc_RuntimeError, "Too many monitored pids");
+        return NULL;
+    }
+    monitored_pids[monitored_pids_count++] = pid;
+    children_mutex(unlock);
+    if (!win32_watch_process(pid, &gone)) {
+        children_mutex(lock);
+        for (size_t i = monitored_pids_count; i-- > 0;) {
+            if (monitored_pids[i] == pid) {
+                remove_i_from_array(monitored_pids, i, monitored_pids_count);
+                break;
+            }
+        }
+        children_mutex(unlock);
+        PyErr_Format(PyExc_OSError, "Cannot watch the process %d: %s", pid, win32_last_error_message());
+        return NULL;
+    }
+    if (gone) { // with an unknown exit code
+        mark_monitored_pids(pid, 255 << 8);
+        win32_raise_signal(SIGCHLD, 0, 0);
+    }
+#else
+    bool ok = true, already_reaped = false;
     children_mutex(lock);
     if (report_if_already_reaped(pid)) {
         already_reaped = true;
@@ -1721,6 +1755,7 @@ monitor_pid(PyObject *self UNUSED, PyObject *args) {
     if (!ok) return NULL;
     // the I/O thread then wakes the main loop, which reports it
     if (already_reaped) kill(getpid(), SIGCHLD);
+#endif
     Py_RETURN_NONE;
 }
 
@@ -1812,8 +1847,10 @@ static void *
 stdin_stream_thread(void *x) {
     StdinStream *s = x;
     set_thread_name("KittyStdinStrm");
+#ifndef _WIN32 // pipes are always blocking there
     int flags = fcntl(s->fd, F_GETFL, 0);
     if (flags != -1) fcntl(s->fd, F_SETFL, flags & ~O_NONBLOCK);
+#endif
     while (true) {
         pthread_mutex_lock(&s->lock);
         while (!s->len && !s->closed) pthread_cond_wait(&s->cond, &s->lock);
@@ -3154,6 +3191,10 @@ read_from_peer(ChildMonitor *self, Peer *peer) {
 
 static ssize_t
 send_to_peer(Peer *peer) {
+#ifdef _WIN32
+    // Sockets cannot carry file descriptors there, none are queued, see send_message_to_domain()
+    return send(peer->fd, peer->write.data, peer->write.used, MSG_NOSIGNAL);
+#else
     if (!peer->fds_to_send.count) return send(peer->fd, peer->write.data, peer->write.used, MSG_NOSIGNAL);
     // An fd is sent with the first byte of the message it belongs to. Send at most one per call.
     const FdToSend *f = peer->fds_to_send.items;
@@ -3178,6 +3219,7 @@ send_to_peer(Peer *peer) {
         errno = saved_errno;
     }
     return n;
+#endif
 }
 
 static void
@@ -3428,6 +3470,12 @@ domain_peer_for_id(id_type peer_id) {
 static bool
 send_message_to_domain(id_type peer_id, const char *msg, size_t sz, int fd) {
     const uint8_t header[DOMAIN_MESSAGE_HEADER_SIZE] = {(sz >> 24) & 0xff, (sz >> 16) & 0xff, (sz >> 8) & 0xff, sz & 0xff};
+#ifdef _WIN32
+    if (fd > -1) { // sockets cannot carry file descriptors there
+        safe_close(fd, __FILE__, __LINE__);
+        return false;
+    }
+#endif
     talk_mutex(lock);
     Peer *peer = domain_peer_for_id(peer_id);
     if (peer) {
@@ -3552,10 +3600,16 @@ peer_uid(PyObject *self UNUSED, PyObject *args) {
 #define peer_uid_doc "peer_uid(fd) -> The effective uid of the process at the other end of a UNIX socket"
     int fd;
     if (!PyArg_ParseTuple(args, "i", &fd)) return NULL;
+#ifdef _WIN32
+    (void)fd; // there are no UNIX sockets and uids
+    errno = ENOSYS;
+    return PyErr_SetFromErrno(PyExc_OSError);
+#else
     uid_t uid;
     gid_t gid;
     if (!get_peer_credentials(fd, &uid, &gid)) return PyErr_SetFromErrno(PyExc_OSError);
     return PyLong_FromUnsignedLong(uid);
+#endif
 }
 
 static PyObject *

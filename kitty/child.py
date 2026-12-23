@@ -887,6 +887,16 @@ class BaseChild:
     def environ(self) -> dict[str, str]:
         raise NotImplementedError('Sub-classes must implement this')
 
+    def windows_descendants(self) -> list[tuple[int, str]]:
+        # The processes started by the program run in ConPTY and by those they
+        # started, parents first, with the names of their executables
+        if not is_windows or not self.pid:
+            return []
+        try:
+            return fast_data_types.win32_descendants(self.pid)
+        except Exception:
+            return []
+
     @property
     def foreground_processes(self) -> list[ProcessDesc]:
         raise NotImplementedError('Sub-classes must implement this')
@@ -1064,16 +1074,6 @@ class Child(BaseChild):
         if self.terminal_ready_fd > -1:  # there is none on Windows
             os.close(self.terminal_ready_fd)
         self.terminal_ready_fd = -1
-
-    def windows_descendants(self) -> list[tuple[int, str]]:
-        # The processes started by the program run in ConPTY and by those they
-        # started, parents first, with the names of their executables
-        if not is_windows or not self.pid:
-            return []
-        try:
-            return fast_data_types.win32_descendants(self.pid)
-        except Exception:
-            return []
 
     def cmdline_of_pid(self, pid: int) -> list[str]:
         try:

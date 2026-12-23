@@ -749,6 +749,36 @@ on_child_exit(PTP_CALLBACK_INSTANCE instance, void *data, PTP_WAIT wait, TP_WAIT
     free(r);
 }
 
+bool
+win32_watch_process(unsigned long pid, bool *already_gone) {
+    *already_gone = false;
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) {
+        const DWORD code = GetLastError();
+        // There is no process with the pid, it exited and no handle to it is left
+        if (code == ERROR_INVALID_PARAMETER) {
+            *already_gone = true;
+            return true;
+        }
+        set_error_message("OpenProcess() failed", code);
+        errno = code == ERROR_ACCESS_DENIED ? EPERM : EINVAL;
+        return false;
+    }
+    Running *r = calloc(1, sizeof(Running));
+    PTP_WAIT wait = r ? CreateThreadpoolWait(on_child_exit, r, NULL) : NULL;
+    if (!wait) {
+        set_error_message("Failed to watch for the exit of the process", r ? GetLastError() : ERROR_OUTOFMEMORY);
+        free(r);
+        CloseHandle(h);
+        errno = ENOMEM;
+        return false;
+    }
+    r->process = h;
+    r->pid = (pid_t)pid;
+    SetThreadpoolWait(wait, h, NULL);
+    return true;
+}
+
 pid_t
 win32_reap_child(int *status) {
     pid_t ans = 0;

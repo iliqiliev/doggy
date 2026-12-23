@@ -91,8 +91,10 @@ KITTY_SOURCES = $(filter-out $(addprefix ../kitty/,desktop.c macos_process_info.
 KITTY_OBJECTS = $(patsubst ../%.c,$(OUT)/obj/%.o,$(KITTY_SOURCES)) $(OUT)/obj/kitty/vt-parser-dump.o $(OUT)/obj/compat.o
 GENERATED = ../kitty/docs_ref_map_generated.h ../kitty/launcher/cli-parser-data_generated.h
 
-$(GENERATED):
+# Regenerated when their sources change, touched as setup.py leaves unchanged files as they are
+$(GENERATED): ../setup.py ../kitty/simple_cli_definitions.py $(wildcard ../docs/*.rst ../docs/kittens/*.rst)
 	cd .. && python3 -c 'import setup; setup.build_ref_map(); setup.build_cli_parser_specs()'
+	touch $(GENERATED)
 
 $(OUT)/obj/%.o: ../%.c $(wildcard ../kitty/*.h ../kitty/launcher/*.h compat/*.h compat/sys/*.h) $(GENERATED) Makefile
 	@mkdir -p $(dir $@)

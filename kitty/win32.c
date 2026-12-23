@@ -905,6 +905,134 @@ win32_spawn(
 }
 // }}}
 
+// Notifications {{{
+#define NOTIFICATION_MESSAGE (WM_APP + 77)
+static HWND notification_window = NULL;
+static bool notification_icon_added = false;
+static unsigned long long current_notification = 0;
+static win32_notification_callback notification_callback = NULL;
+
+static void
+end_current_notification(int event) {
+    const unsigned long long id = current_notification;
+    current_notification = 0;
+    if (id && notification_callback) notification_callback(id, event);
+}
+
+static LRESULT CALLBACK
+notification_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == NOTIFICATION_MESSAGE) {
+        switch (LOWORD(lparam)) { // with NOTIFYICON_VERSION_4
+            case NIN_BALLOONUSERCLICK:
+            case NIN_SELECT:
+            case NIN_KEYSELECT: {
+                // The click makes the shell the foreground process, which
+                // Windows does not let kitty take the foreground from, unless
+                // kitty shares its input state, while it focuses its window
+                const DWORD me = GetCurrentThreadId();
+                const HWND fg = GetForegroundWindow();
+                const DWORD fg_thread = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+                const bool attached = fg_thread && fg_thread != me && AttachThreadInput(me, fg_thread, TRUE);
+                end_current_notification(WIN32_NOTIFICATION_ACTIVATED);
+                if (attached) AttachThreadInput(me, fg_thread, FALSE);
+            } break;
+            case NIN_BALLOONTIMEOUT: end_current_notification(WIN32_NOTIFICATION_CLOSED); break;
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static HICON
+app_icon(bool large) {
+    // The icon of kitty.exe, see windows/kitty.rc
+    const int sz = GetSystemMetrics(large ? SM_CXICON : SM_CXSMICON);
+    HICON ans = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR);
+    return ans ? ans : LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+}
+
+static bool
+ensure_notification_icon(void) {
+    if (!notification_window) {
+        const WNDCLASSEXW wc = {
+            .cbSize = sizeof(wc), .lpfnWndProc = notification_window_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"kitty-notifications"};
+        if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            set_error_message("RegisterClassExW() failed", GetLastError());
+            return false;
+        }
+        notification_window = CreateWindowExW(0, wc.lpszClassName, L"kitty notifications", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+        if (!notification_window) {
+            set_error_message("CreateWindowExW() failed", GetLastError());
+            return false;
+        }
+    }
+    if (!notification_icon_added) {
+        NOTIFYICONDATAW nid = {
+            .cbSize = sizeof(nid), .hWnd = notification_window, .uID = 1, .uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP,
+            .uCallbackMessage = NOTIFICATION_MESSAGE, .hIcon = app_icon(false)};
+        wcscpy(nid.szTip, L"kitty");
+        if (!Shell_NotifyIconW(NIM_ADD, &nid)) {
+            set_error_message("Shell_NotifyIconW(NIM_ADD) failed", GetLastError());
+            return false;
+        }
+        nid.uVersion = NOTIFYICON_VERSION_4;
+        Shell_NotifyIconW(NIM_SETVERSION, &nid);
+        notification_icon_added = true;
+    }
+    return true;
+}
+
+static void
+utf8_to_wide_truncated(const char *src, WCHAR *dest, size_t dest_sz) {
+    dest[0] = 0;
+    if (!src || !src[0]) return;
+    WCHAR *w = wide_from_utf8(src);
+    if (!w) return;
+    wcsncpy(dest, w, dest_sz - 1);
+    dest[dest_sz - 1] = 0;
+    // Do not leave half of a surrogate pair at the end
+    const size_t n = wcslen(dest);
+    if (n && n == dest_sz - 1 && IS_HIGH_SURROGATE(dest[n - 1])) dest[n - 1] = 0;
+    free(w);
+}
+
+bool
+win32_show_notification(unsigned long long id, const char *title, const char *body, bool silent, bool low_urgency, win32_notification_callback callback) {
+    notification_callback = callback;
+    if (!ensure_notification_icon()) return false;
+    NOTIFYICONDATAW nid = {
+        .cbSize = sizeof(nid), .hWnd = notification_window, .uID = 1, .uFlags = NIF_INFO,
+        .dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON, .hBalloonIcon = app_icon(true)};
+    // Windows shows no balloon without text
+    if (!body || !body[0]) {
+        body = title;
+        title = "";
+    }
+    utf8_to_wide_truncated(title, nid.szInfoTitle, sizeof(nid.szInfoTitle) / sizeof(nid.szInfoTitle[0]));
+    utf8_to_wide_truncated(body, nid.szInfo, sizeof(nid.szInfo) / sizeof(nid.szInfo[0]));
+    if (!nid.szInfo[0]) wcscpy(nid.szInfo, L" ");
+    if (silent) nid.dwInfoFlags |= NIIF_NOSOUND;
+    if (low_urgency) nid.dwInfoFlags |= NIIF_RESPECT_QUIET_TIME;
+    if (!Shell_NotifyIconW(NIM_MODIFY, &nid)) {
+        set_error_message("Shell_NotifyIconW(NIM_MODIFY) failed", GetLastError());
+        return false;
+    }
+    if (current_notification != id) end_current_notification(WIN32_NOTIFICATION_CLOSED);  // replaced
+    current_notification = id;
+    return true;
+}
+
+void
+win32_remove_notification_icon(void) {
+    if (notification_icon_added) {
+        NOTIFYICONDATAW nid = {.cbSize = sizeof(nid), .hWnd = notification_window, .uID = 1};
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        notification_icon_added = false;
+    }
+    current_notification = 0;
+}
+// }}}
+
 // Process tree {{{
 // The start of RTL_USER_PROCESS_PARAMETERS, most of which winternl.h leaves out
 typedef struct {

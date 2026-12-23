@@ -137,8 +137,10 @@ LAUNCHER_SOURCES = $(addprefix ../kitty/launcher/,main.c single-instance.c cmdli
 $(OUT)/kitty.ico: make-icon.py ../logo/kitty.png ../logo/kitty-128.png
 	python3 make-icon.py $@ ../logo/kitty.png ../logo/kitty-128.png
 
-$(OUT)/kitty.res.o: kitty.rc utf8.manifest $(OUT)/kitty.ico
-	x86_64-w64-mingw32-windres -O coff -I$(OUT) -o $@ kitty.rc
+$(OUT)/kitty.res.o: kitty.rc utf8.manifest $(OUT)/kitty.ico Makefile
+	x86_64-w64-mingw32-windres -O coff -I$(OUT) -DKITTY_VERSION_MAJOR=$(word 1,$(KITTY_VERSION)) \
+		-DKITTY_VERSION_MINOR=$(word 2,$(KITTY_VERSION)) -DKITTY_VERSION_PATCH=$(word 3,$(KITTY_VERSION)) \
+		-DKITTY_VERSION_STRING='\"$(subst $(space),.,$(KITTY_VERSION))\"' -o $@ kitty.rc
 
 LAUNCHER_BUILD = $(CC) $(KITTY_CFLAGS) -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
 		-DKITTY_VERSION='"$(subst $(space),.,$(KITTY_VERSION))"' -DKITTY_LIB_PATH='"../lib/kitty"' \

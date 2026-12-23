@@ -907,27 +907,56 @@ class FreeDesktopIntegration(DesktopIntegration):
 
 
 class WindowsIntegration(DesktopIntegration):
-    # TODO: show notifications as Windows toast notifications, until then they are dropped
+    # Notifications are balloons of an icon in the notification area, which
+    # Windows shows as toasts. They have no buttons and no icons of their own
+    # and only the last one is live.
     supports_close_events = False
     supports_buttons = False
-    supports_sound = False
+    supports_sound_names = ''
     supports_timeout_natively = False
     supports_app_icon = False
 
     def initialize(self) -> None:
-        self.last_id = 0
+        import atexit
+
+        from .fast_data_types import win32_remove_notification_icon, win32_set_notification_callback
+
+        self.id_counter = count(start=1)
+        self.live_id = 0  # only the last notification is shown
+        win32_set_notification_callback(self.on_event)
+        atexit.register(win32_remove_notification_icon)
+
+    def on_event(self, desktop_notification_id: int, event: str) -> None:
+        if debug_desktop_integration:
+            log_error(f'Notification {desktop_notification_id} {event}')
+        if desktop_notification_id == self.live_id:
+            self.live_id = 0
+        if event == 'activated':
+            self.notification_manager.notification_activated(desktop_notification_id, 0)
+        else:
+            self.notification_manager.notification_closed(desktop_notification_id)
 
     def query_live_notifications(self, channel_id: int, identifier: str) -> None:
-        pass
+        self.notification_manager.send_live_response(channel_id, identifier, (self.live_id,) if self.live_id else ())
 
     def close_notification(self, desktop_notification_id: int) -> bool:
         return False
 
     def notify(self, nc: NotificationCommand, existing_desktop_notification_id: int | None) -> int:
+        from .fast_data_types import win32_show_notification
+
+        desktop_notification_id = next(self.id_counter)
+        assert nc.urgency is not None
+        try:
+            win32_show_notification(
+                desktop_notification_id, nc.title, nc.body, nc.sound_name == 'silent', nc.urgency is Urgency.Low)
+        except OSError as err:
+            log_error(str(err))
+        else:
+            self.live_id = desktop_notification_id
         if debug_desktop_integration:
-            log_error(f'Desktop notifications are not supported on Windows, dropping: {nc.title!r}')
-        self.last_id += 1
-        return self.last_id
+            log_error(f'Created notification {desktop_notification_id}: {nc.title!r}')
+        return desktop_notification_id
 
 
 class UIState(NamedTuple):

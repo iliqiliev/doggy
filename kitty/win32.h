@@ -104,6 +104,16 @@ Win32Process *win32_descendants(unsigned long pid, size_t *count);
 // trailing separator, except at the root of a drive. Returns false with the
 // error in win32_last_error_message() when the process cannot be opened.
 bool win32_process_info(unsigned long pid, wchar_t **exe, wchar_t **cwd, wchar_t **cmdline);
+// Notifications, shown as balloons of an icon in the notification area,
+// which Windows 10 and later show as toasts. Only one is shown at a time, a
+// new one replaces the previous one. Must be called on the main thread, whose
+// message loop delivers the clicks on them, to callback with the event:
+// WIN32_NOTIFICATION_ACTIVATED or WIN32_NOTIFICATION_CLOSED.
+enum { WIN32_NOTIFICATION_ACTIVATED, WIN32_NOTIFICATION_CLOSED };
+typedef void (*win32_notification_callback)(unsigned long long id, int event);
+bool win32_show_notification(unsigned long long id, const char *title, const char *body, bool silent, bool low_urgency, win32_notification_callback callback);
+// Removes the icon, which would remain in the notification area after kitty exits
+void win32_remove_notification_icon(void);
 // Splits a command line as Windows programs do, into an array to free() with
 // its strings, or NULL on failure
 wchar_t **win32_split_command_line(const wchar_t *cmdline, int *argc);

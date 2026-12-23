@@ -3938,6 +3938,47 @@ win32_window_id(PyObject UNUSED *self, PyObject *os_wid) {
     return PyLong_FromUnsignedLongLong((uintptr_t)glfwGetWin32Window(w->handle));
 }
 
+#ifdef _WIN32
+static PyObject *win32_notification_callback_obj = NULL;
+
+static void
+on_win32_notification_event(unsigned long long id, int event) {
+    if (!win32_notification_callback_obj) return;
+    PyGILState_STATE gstate = PyGILState_Ensure();
+    PyObject *ret = PyObject_CallFunction(
+        win32_notification_callback_obj, "Ks", id, event == WIN32_NOTIFICATION_ACTIVATED ? "activated" : "closed");
+    if (ret) Py_DECREF(ret);
+    else PyErr_Print();
+    PyGILState_Release(gstate);
+}
+
+static PyObject *
+win32_set_notification_callback(PyObject UNUSED *self, PyObject *callback) {
+    Py_CLEAR(win32_notification_callback_obj);
+    if (callback != Py_None) win32_notification_callback_obj = Py_NewRef(callback);
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+win32_show_notification_py(PyObject UNUSED *self, PyObject *args) {
+    unsigned long long id;
+    const char *title, *body;
+    int silent, low_urgency;
+    if (!PyArg_ParseTuple(args, "Kssii", &id, &title, &body, &silent, &low_urgency)) return NULL;
+    if (!win32_show_notification(id, title, body, silent, low_urgency, on_win32_notification_event)) {
+        PyErr_Format(PyExc_OSError, "Failed to show notification: %s", win32_last_error_message());
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+win32_remove_notification_icon_py(PyObject UNUSED *self, PyObject *args UNUSED) {
+    win32_remove_notification_icon();
+    Py_RETURN_NONE;
+}
+#endif
+
 static PyObject *
 cocoa_window_id(PyObject UNUSED *self, PyObject *os_wid) {
     OSWindow *w = os_window_for_id(PyLong_AsUnsignedLongLong(os_wid));
@@ -4735,6 +4776,11 @@ static PyMethodDef module_methods[] = {
 #endif
     METHODB(cocoa_window_id, METH_O),
     METHODB(win32_window_id, METH_O),
+#ifdef _WIN32
+    METHODB(win32_set_notification_callback, METH_O),
+    {"win32_show_notification", (PyCFunction)win32_show_notification_py, METH_VARARGS, ""},
+    {"win32_remove_notification_icon", (PyCFunction)win32_remove_notification_icon_py, METH_NOARGS, ""},
+#endif
     METHODB(cocoa_hide_app, METH_NOARGS),
     METHODB(cocoa_hide_other_apps, METH_NOARGS),
     METHODB(cocoa_minimize_os_window, METH_VARARGS),

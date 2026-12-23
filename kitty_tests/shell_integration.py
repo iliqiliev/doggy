@@ -195,6 +195,7 @@ class ShellIntegration(BaseTest):
         # Lines that are not variable definitions must never be parsed as one
         self.ae(parse_bash_env('declare -x A="1"\nPATH=/evil\ndeclare -x B="2"\n', '5.2.21'), {'A': '1', 'B': '2'})
 
+    @unittest.skipUnless(shutil.which('bash'), 'bash not installed')
     def test_bash_sudo_parser(self):
         if self.with_kitten:
             return

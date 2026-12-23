@@ -45,7 +45,7 @@ class TestGLFW(BaseTest):
             t(1217, 100, 1217, unit='pixels')
             t(1217 + metrics['width'], 100, 1217, unit='pixels', incremental=True)
 
-    @unittest.skipIf(is_macos, 'Skipping test on macOS because glfw-cocoa.so is not built with backend_utils')
+    @unittest.skipIf(is_macos or _plat == 'win32', 'Skipping test on macOS and Windows because their glfw backends are not built with backend_utils')
     def test_utf_8_strndup(self):
         import ctypes
 

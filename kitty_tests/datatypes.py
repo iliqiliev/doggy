@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from kitty.constants import is_macos, kitty_exe, read_kitty_resource
+from kitty.constants import is_macos, is_windows, kitty_exe, read_kitty_resource
 from kitty.fast_data_types import (
     Color,
     HistoryBuf,
@@ -644,14 +644,15 @@ class TestDataTypes(BaseTest):
                 self.assertFalse(is_ok_to_read_image_path(f'{tdir}/root/../proc/self/root{target}'))
             os.symlink('a.png', os.path.join(tdir, 'rel'))
             self.assertTrue(is_ok_to_read_image_path(os.path.join(tdir, 'rel')))
-        fifo = os.path.join(tempfile.gettempdir(), 'test-kitty-fifo')
-        os.mkfifo(fifo)
-        fifo_fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
-        try:
-            self.assertFalse(is_ok_to_read_image_file(fifo, fifo_fd), fifo)
-        finally:
-            os.close(fifo_fd)
-            os.remove(fifo)
+        if hasattr(os, 'mkfifo'):  # not on Windows
+            fifo = os.path.join(tempfile.gettempdir(), 'test-kitty-fifo')
+            os.mkfifo(fifo)
+            fifo_fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                self.assertFalse(is_ok_to_read_image_file(fifo, fifo_fd), fifo)
+            finally:
+                os.close(fifo_fd)
+                os.remove(fifo)
         if os.path.isdir('/dev/shm'):
             with tempfile.NamedTemporaryFile(dir='/dev/shm') as tf:
                 self.assertTrue(is_ok_to_read_image_file(tf.name, tf.fileno()), fifo)
@@ -683,7 +684,7 @@ class TestDataTypes(BaseTest):
             '///',
         ):
             self.assertEqual(os.path.abspath(x), abspath(x), repr(x))
-        self.assertEqual('/', abspath('//'))
+        self.assertEqual(os.path.abspath('//') if is_windows else '/', abspath('//'))
         with tempfile.TemporaryDirectory() as tdir:
             for x, ex in {
                 'a': None,
@@ -703,7 +704,7 @@ class TestDataTypes(BaseTest):
                         makedirs(q)
         saved = {x: os.environ.get(x) for x in 'KITTY_CONFIG_DIRECTORY XDG_CONFIG_DIRS XDG_CONFIG_HOME'.split()}
         try:
-            dot_config = os.path.expanduser('~/.config')
+            dot_config = os.path.normpath(os.path.expanduser('~/.config'))
             rmtree_in_test_home(dot_config)
             with tempfile.TemporaryDirectory() as tdir:
                 with open(tdir + '/macos-launch-services-cmdline', 'w') as f:
@@ -733,12 +734,13 @@ class TestDataTypes(BaseTest):
                 with open(tdir + '/f', 'wb') as f:
                     f.write(data)
                 self.ae(data, read_file(f.name))
+                j, sep = os.path.join, os.pathsep
                 for x in (
                     (f'KITTY_CONFIG_DIRECTORY={tdir}', f'{tdir}'),
-                    (f'XDG_CONFIG_HOME={tdir}/good', f'{tdir}/good/kitty'),
-                    (f'XDG_CONFIG_DIRS={tdir}:{tdir}/good', f'{tdir}/good/kitty'),
-                    (f'XDG_CONFIG_DIRS={tdir}:{tdir}/bad:{tdir}/f', f'{dot_config}/kitty'),
-                    (f'{dot_config}/kitty',),
+                    (f'XDG_CONFIG_HOME={j(tdir, "good")}', j(tdir, 'good', 'kitty')),
+                    (f'XDG_CONFIG_DIRS={tdir}{sep}{j(tdir, "good")}', j(tdir, 'good', 'kitty')),
+                    (f'XDG_CONFIG_DIRS={tdir}{sep}{j(tdir, "bad")}{sep}{j(tdir, "f")}', j(dot_config, 'kitty')),
+                    (j(dot_config, 'kitty'),),
                 ):
                     for k in saved:
                         os.environ.pop(k, None)
@@ -758,7 +760,7 @@ class TestDataTypes(BaseTest):
             # flock() locks are per file descriptor, so a non-blocking
             # acquisition in this process would succeed even while the lock is
             # held here, hence the check has to happen in a child process.
-            code = f'import fcntl, os;fd = os.open({path!r}, os.O_CREAT | os.O_WRONLY);fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)'
+            code = f'import os;from kitty.utils import try_lock_fd;fd = os.open({path!r}, os.O_CREAT | os.O_WRONLY);try_lock_fd(fd)'
             return subprocess.run([kitty_exe(), '+runpy', code], capture_output=True).returncode != 0
 
         with tempfile.TemporaryDirectory() as tdir:
@@ -793,7 +795,7 @@ class TestDataTypes(BaseTest):
                 except Exception:
                     p.kill()
                     raise
-            self.assertEqual(p.stdout.readline(), b'acquired\n')
+            self.assertEqual(p.stdout.readline().rstrip(), b'acquired')
             self.assertEqual(p.wait(timeout=30), 0)
             p.stdout.close()
 
@@ -915,13 +917,13 @@ class TestDataTypes(BaseTest):
             self.ae(expected, actual)
 
     def test_shlex_split(self):
+        # On Windows a backslash only escapes a double quote, as it separates
+        # the parts of paths there
         for bad in (
-            'abc\\',
-            '\\',
+            *(() if is_windows else ('abc\\', '\\', 'asd' + '\\')),
             "'abc",
             "'",
             '"',
-            'asd' + '\\',
             r'"a\"',
             '"a\\',
         ):
@@ -938,9 +940,11 @@ class TestDataTypes(BaseTest):
             'a ""': ((0, 'a'), (2, '')),
             '""': ((0, ''),),
             '"ab"': ((0, 'ab'),),
-            r'x "ab"y \m': ((0, 'x'), (2, 'aby'), (8, 'm')),
+            r'x "ab"y \m': ((0, 'x'), (2, 'aby'), (8, '\\m' if is_windows else 'm')),
             r"""x'y"\z'1""": ((0, 'xy"\\z1'),),
-            r'\abc\ d': ((0, 'abc d'),),
+            r'\abc\ d': ((0, '\\abc\\'), (6, 'd')) if is_windows else ((0, 'abc d'),),
+            r'a\"b "c\"d"': ((0, 'a"b'), (5, 'c"d')),
+            **({r'C:\a b\c.exe "D:\x y\"z"': ((0, 'C:\\a'), (5, 'b\\c.exe'), (13, 'D:\\x y"z'))} if is_windows else {}),
             '': ((0, ''),),
             '   ': ((0, ''),),
             ' \tabc\n\t\r ': ((2, 'abc'),),
@@ -973,8 +977,8 @@ class TestDataTypes(BaseTest):
             "x$''''''''AAAA": ((0, 'xAAAA'),),
             "$''''''''AAAA": ((0, 'AAAA'),),
             """$""'x'""": ((0, '$x'),),
-            r"\$'x'": ((0, '$x'),),
-            r"$\''x'": ((0, "$'x"),),
+            # A backslash does not escape these on Windows
+            **({} if is_windows else {r"\$'x'": ((0, '$x'),), r"$\''x'": ((0, "$'x"),)}),
         }.items():
             actual = tuple(shlex_split_with_positions(q, True))
             self.ae(expected, actual, f'Failed for text: {q!r}')

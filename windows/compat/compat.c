@@ -32,6 +32,9 @@ set_errno_from_last_error(void) {
         case ERROR_COMMITMENT_LIMIT: errno = ENOMEM; break;
         case ERROR_DISK_FULL: errno = ENOSPC; break;
         case ERROR_INVALID_PARAMETER: errno = EINVAL; break;
+        case ERROR_DIRECTORY: errno = ENOTDIR; break;
+        case ERROR_PRIVILEGE_NOT_HELD: errno = EPERM; break;
+        case ERROR_DIR_NOT_EMPTY: errno = ENOTEMPTY; break;
         default: errno = EIO; break;
     }
     return -1;
@@ -165,7 +168,16 @@ compat_open(const char *path, int flags, ...) {
         access |= DELETE;
     }
     SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .bInheritHandle = !(flags & _O_NOINHERIT)};
-    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    if (flags & O_DIRECTORY) {
+        // Directories are not shared for deletion, so that they cannot be
+        // renamed while open, see openat()
+        share &= ~FILE_SHARE_DELETE;
+        attrs |= FILE_FLAG_BACKUP_SEMANTICS;
+        access = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+    }
+    // As on POSIX, files are not created through links
+    if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) flags |= O_NOFOLLOW;
     HANDLE h = CreateFileW(wpath, access, share, &sa, disposition, attrs | ((flags & O_NOFOLLOW) ? FILE_FLAG_OPEN_REPARSE_POINT : 0), NULL);
     if (h != INVALID_HANDLE_VALUE && (flags & O_NOFOLLOW)) {
         FILE_ATTRIBUTE_TAG_INFO info;
@@ -182,6 +194,14 @@ compat_open(const char *path, int flags, ...) {
     }
     free(wpath);
     if (h == INVALID_HANDLE_VALUE) return set_errno_from_last_error();
+    if (flags & O_DIRECTORY) {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (!GetFileInformationByHandle(h, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            CloseHandle(h);
+            errno = ENOTDIR;
+            return -1;
+        }
+    }
     const int fd = _open_osfhandle((intptr_t)h, flags & (_O_APPEND | _O_RDONLY | _O_TEXT));
     if (fd < 0) {
         CloseHandle(h);
@@ -191,6 +211,155 @@ compat_open(const char *path, int flags, ...) {
     if (!(flags & _O_TEXT)) _setmode(fd, _O_BINARY);
     return fd;
 }
+
+// The *at() functions {{{
+static char *
+wide_to_utf8(const WCHAR *w) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    char *ans = n > 0 ? malloc(n) : NULL;
+    if (!ans) {
+        errno = n > 0 ? ENOMEM : EILSEQ;
+        return NULL;
+    }
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, ans, n, NULL, NULL);
+    return ans;
+}
+
+static bool
+is_absolute_path(const char *path) {
+    return path[0] == '/' || path[0] == '\\' || (path[0] && path[1] == ':');
+}
+
+// The path of path relative to the directory dirfd, NULL with errno set on failure
+static char *
+path_at(int dirfd, const char *path) {
+    if (dirfd == AT_FDCWD || is_absolute_path(path)) {
+        char *ans = strdup(path);
+        if (!ans) errno = ENOMEM;
+        return ans;
+    }
+    const HANDLE h = (HANDLE)_get_osfhandle(dirfd);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = EBADF;
+        return NULL;
+    }
+    const DWORD cap = 32768;
+    WCHAR *buf = malloc(cap * sizeof(WCHAR));
+    if (!buf) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    const DWORD n = GetFinalPathNameByHandleW(h, buf, cap, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (!n || n >= cap) {
+        if (n) SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        set_errno_from_last_error();
+        free(buf);
+        return NULL;
+    }
+    // \\?\C:\x is C:\x and \\?\UNC\server\share is \\server\share
+    const WCHAR *dir = buf;
+    if (wcsncmp(buf, L"\\\\?\\UNC\\", 8) == 0) {
+        dir = buf + 6;
+        buf[6] = L'\\';
+    } else if (wcsncmp(buf, L"\\\\?\\", 4) == 0) dir = buf + 4;
+    char *udir = wide_to_utf8(dir);
+    free(buf);
+    if (!udir) return NULL;
+    const size_t dlen = strlen(udir), plen = strlen(path);
+    char *ans = malloc(dlen + plen + 2);
+    if (!ans) {
+        free(udir);
+        errno = ENOMEM;
+        return NULL;
+    }
+    memcpy(ans, udir, dlen);
+    free(udir);
+    ans[dlen] = '\\';
+    memcpy(ans + dlen + 1, path, plen + 1);
+    for (char *p = ans + dlen + 1; *p; p++)
+        if (*p == '/') *p = '\\';
+    return ans;
+}
+
+int
+openat(int dirfd, const char *path, int flags, ...) {
+    int mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
+    }
+    char *full = path_at(dirfd, path);
+    if (!full) return -1;
+    const int ans = compat_open(full, flags, mode);
+    const int saved = errno;
+    free(full);
+    errno = saved;
+    return ans;
+}
+
+int
+mkdirat(int dirfd, const char *path, int mode) {
+    (void)mode;
+    char *full = path_at(dirfd, path);
+    if (!full) return -1;
+    WCHAR *wpath = utf8_to_wide(full);
+    free(full);
+    if (!wpath) return -1;
+    const BOOL ok = CreateDirectoryW(wpath, NULL);
+    free(wpath);
+    return ok ? 0 : set_errno_from_last_error();
+}
+
+int
+symlinkat(const char *target, int dirfd, const char *path) {
+    return symlinkat_of_type(target, dirfd, path, 0);
+}
+
+int
+symlinkat_of_type(const char *target, int dirfd, const char *path, unsigned type) {
+    char *full = path_at(dirfd, path);
+    if (!full) return -1;
+    // Links to directories are made differently from links to files. Links
+    // to targets that do not exist are links to files, as with CreateSymbolicLink.
+    char *resolved = NULL;
+    if (is_absolute_path(target)) resolved = strdup(target);
+    else {
+        const char *sep = strrchr(full, '\\');
+        const size_t dlen = sep ? (size_t)(sep - full) : 0, tlen = strlen(target);
+        if ((resolved = malloc(dlen + tlen + 2))) {
+            memcpy(resolved, full, dlen);
+            resolved[dlen] = '\\';
+            memcpy(resolved + dlen + 1, target, tlen + 1);
+        }
+    }
+    WCHAR *wresolved = resolved && !type ? utf8_to_wide(resolved) : NULL;
+    free(resolved);
+    DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE | (type == 2 ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0);
+    if (wresolved) {
+        const DWORD attrs = GetFileAttributesW(wresolved);
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+        free(wresolved);
+    }
+    WCHAR *wpath = utf8_to_wide(full);
+    free(full);
+    // Windows only follows relative targets with its own separator
+    char *native = strdup(target);
+    if (native) {
+        for (char *p = native; *p; p++)
+            if (*p == '/') *p = '\\';
+    }
+    WCHAR *wtarget = native ? utf8_to_wide(native) : NULL;
+    free(native);
+    int ans = -1;
+    if (!wpath || !wtarget) errno = errno ? errno : ENOMEM;
+    else ans = CreateSymbolicLinkW(wpath, wtarget, flags) ? 0 : set_errno_from_last_error();
+    free(wpath);
+    free(wtarget);
+    return ans;
+}
+// }}}
 
 static HANDLE
 open_link(const char *path) {

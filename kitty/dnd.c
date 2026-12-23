@@ -107,7 +107,7 @@ rmtree_best_effort(const char *relpath, int dirfd) {
         }
     }
     if (PyErr_Occurred()) PyErr_Print();
-    safe_close(dirfd, __FILE__, __LINE__);
+    if (dirfd > -1) safe_close(dirfd, __FILE__, __LINE__);
 }
 
 static bool
@@ -131,6 +131,10 @@ mktempdir_in_cache(const char *prefix, int *fd) {
                             errno = -*fd;
                             return NULL;
                         }
+#ifdef _WIN32
+                        // Python cannot open directories on Windows, see mktempdir_in_cache() in utils.py
+                        if ((*fd = safe_open(ans, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)) < 0) return NULL;
+#endif
                         ans = strdup(ans);
                         if (!ans) {
                             errno = ENOMEM;
@@ -155,6 +159,10 @@ detect_tempdir_case_sensitivity(const char *tempdir_path) {
     if (tempdir_case_insensitive >= 0) return;
     tempdir_case_insensitive = 0; // default: case-sensitive
     const char *slash = strrchr(tempdir_path, '/');
+#ifdef _WIN32
+    const char *bslash = strrchr(tempdir_path, '\\');
+    if (bslash && (!slash || bslash > slash)) slash = bslash;
+#endif
     if (!slash) return;
     size_t dirname_len = (size_t)(slash - tempdir_path);
     const char *basename = slash + 1;
@@ -1512,7 +1520,14 @@ drag_free_remote_item(DragRemoteItem *x) {
 static void
 delete_basedir_for_remote_items(Window *w) {
     if (ds.base_dir_fd_plus_one) {
+#ifdef _WIN32
+        // Windows cannot remove a directory relative to a file descriptor or
+        // while it is open
+        safe_close(ds.base_dir_fd_plus_one - 1, __FILE__, __LINE__);
+        if (ds.base_dir_for_remote_items) rmtree_best_effort(ds.base_dir_for_remote_items, -1);
+#else
         rmtree_best_effort(".", ds.base_dir_fd_plus_one - 1);
+#endif
         ds.base_dir_fd_plus_one = 0;
     }
     free(ds.base_dir_for_remote_items);
@@ -2358,32 +2373,16 @@ uniqify_dir_entries_for_case_insensitive_fs(DragRemoteItem *children, size_t cou
 // freed memory. abrt() is redefined here to return false instead of void; it is
 // restored to its void form after subdir_data_for_drag().
 #undef abrt
-#ifdef _WIN32
-// The items of a remote drag are written through directory fds, which the C
-// runtime of Windows does not have. ensure_base_dir_for_drag() fails on
-// Windows, so that no remote drag gets this far.
-static int
-safe_openat(int dirfd UNUSED, const char *path UNUSED, int flags UNUSED, int mode UNUSED) {
-    errno = ENOTSUP;
-    return -1;
-}
-static int
-mkdirat(int dirfd UNUSED, const char *path UNUSED, int mode UNUSED) {
-    errno = ENOTSUP;
-    return -1;
-}
-static int
-symlinkat(const char *target UNUSED, int dirfd UNUSED, const char *path UNUSED) {
-    errno = ENOTSUP;
-    return -1;
-}
-#endif
-
 #define abrt(code, details)            \
     {                                  \
         cancel_drag(w, code, details); \
         return false;                  \
     }
+
+// The type of the target of a symlink in the escape code being processed, 0
+// when unknown, 1 for a file and 2 for a directory. Windows makes links to
+// directories differently from links to files.
+static unsigned current_symlink_target_type = 0;
 
 static bool
 populate_dir_entries(Window *w, DragRemoteItem *ri) {
@@ -2480,7 +2479,12 @@ add_payload(Window *w, DragRemoteItem *ri, bool has_more, const uint8_t *payload
                 // outside the destination directory. This is safe because we
                 // only create files with open(O_EXCL) and mkdirat and symlinkat
                 // all fail with EEXIST if a symlink exists at the path.
-                if (symlinkat((char *)ri->data, dirfd, ri->dir_entry_name) != 0) abrt(errno, "failed to create symlink for drag source item");
+#ifdef _WIN32
+                if (symlinkat_of_type((char *)ri->data, dirfd, ri->dir_entry_name, current_symlink_target_type) != 0)
+#else
+                if (symlinkat((char *)ri->data, dirfd, ri->dir_entry_name) != 0)
+#endif
+                    abrt(errno, "failed to create symlink for drag source item");
                 break;
             default:
                 if (mkdirat(dirfd, ri->dir_entry_name, dir_permissions) != 0 && errno != EEXIST) {
@@ -2501,10 +2505,6 @@ add_payload(Window *w, DragRemoteItem *ri, bool has_more, const uint8_t *payload
 
 static int
 ensure_base_dir_for_drag(Window *w) {
-#ifdef _WIN32
-    (void)w;
-    return ENOTSUP;
-#endif
     if (!ds.base_dir_for_remote_items) {
         int fd;
         ds.base_dir_for_remote_items = mktempdir_in_cache("dnd-drag-", &fd);
@@ -2701,7 +2701,9 @@ finish_file_promise(Window *w, size_t uri_item_idx, DragRemoteItem *ri) {
 }
 
 void
-drag_remote_file_data(Window *w, int32_t x, int32_t y, int32_t X, int32_t Y, bool has_more, const uint8_t *payload, size_t payload_sz) {
+drag_remote_file_data(
+    Window *w, int32_t x, int32_t y, int32_t X, int32_t Y, unsigned symlink_target_type, bool has_more, const uint8_t *payload, size_t payload_sz) {
+    current_symlink_target_type = symlink_target_type;
     if (x < 1) abrt(EINVAL, "drag source remote item x index cannot be less than 1");
     size_t mime_item_idx = ds.num_mimes + 1;
     for (size_t i = 0; i < ds.num_mimes; i++) {
@@ -2779,7 +2781,9 @@ static void
 destroy_fake_window_contents(Window *w) {
     // Free window resources without touching GPU objects (none allocated for fake windows).
     drop_free_data(w);
-    drag_free_offer(w, false);
+    // Remove the directory of remote drag items, as destroy_window() does. It
+    // cannot be removed while open on Windows, after the test is done.
+    drag_free_offer(w, true);
     free(w->pending_clicks.clicks);
     zero_at_ptr(&w->pending_clicks);
     free_buffered_keys(w);

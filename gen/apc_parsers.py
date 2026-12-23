@@ -617,6 +617,7 @@ def parsers(go_only: bool = False) -> str:
         'y': ('cell_y', 'int'),
         'X': ('pixel_x', 'int'),
         'Y': ('pixel_y', 'int'),
+        'T': ('symlink_target_type', 'uint'),
     }
     text = generate(
         'parse_dnd_code',

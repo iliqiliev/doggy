@@ -164,6 +164,47 @@ main(void) {
     check(lstat("compat-test-no-such-file", &st) == -1 && errno == ENOENT);
     unlink("compat-test-target");
 
+    // Directory file descriptors and the *at() functions
+    check(mkdirat(AT_FDCWD, "compat-test-dir", 0700) == 0);
+    check(mkdirat(AT_FDCWD, "compat-test-dir", 0700) == -1 && errno == EEXIST);
+    int dfd = open("compat-test-dir", O_RDONLY | O_DIRECTORY);
+    check(dfd > -1);
+    check(open("compat-test-dir/../compat-test.exe", O_RDONLY | O_DIRECTORY) == -1 && errno == ENOTDIR);
+    // An open directory cannot be renamed, so its path keeps referring to it
+    check(!MoveFileA("compat-test-dir", "compat-test-dir2"));
+    check(mkdirat(dfd, "sub", 0700) == 0);
+    int sfd = openat(dfd, "sub", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    check(sfd > -1);
+    fd = openat(sfd, "f", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    check(fd > -1 && write(fd, "in sub", 6) == 6);
+    close(fd);
+    check(openat(sfd, "f", O_CREAT | O_EXCL | O_WRONLY, 0600) == -1 && errno == EEXIST);
+    check(openat(dfd, "sub/f", O_RDONLY | O_DIRECTORY) == -1 && errno == ENOTDIR);
+    fd = openat(dfd, "sub/f", O_RDONLY);
+    check(fd > -1 && read(fd, buf, 6) == 6 && memcmp(buf, "in sub", 6) == 0);
+    close(fd);
+    check(openat(dfd, "missing", O_RDONLY) == -1 && errno == ENOENT);
+    if (symlinkat("sub", dfd, "link-to-sub") == 0) {
+        check(lstat("compat-test-dir/link-to-sub", &st) == 0 && S_ISLNK(st.st_mode));
+        check(stat("compat-test-dir/link-to-sub", &st) == 0 && S_ISDIR(st.st_mode));
+        // Links are not followed by O_NOFOLLOW and files are not created through them
+        check(openat(dfd, "link-to-sub", O_RDONLY | O_DIRECTORY | O_NOFOLLOW) == -1 && errno == ELOOP);
+        check(symlinkat("sub/f", dfd, "link-to-f") == 0);
+        check(openat(dfd, "link-to-f", O_CREAT | O_EXCL | O_WRONLY, 0600) == -1 && errno == EEXIST);
+        check(symlinkat("x", dfd, "link-to-f") == -1 && errno == EEXIST);
+        memset(buf, 0, sizeof(buf));
+        check(readlink("compat-test-dir/link-to-f", buf, sizeof(buf)) == 5 && strcmp(buf, "sub/f") == 0);
+        fd = openat(dfd, "link-to-f", O_RDONLY);
+        check(fd > -1 && read(fd, buf, 6) == 6 && memcmp(buf, "in sub", 6) == 0);
+        close(fd);
+        check(RemoveDirectoryA("compat-test-dir\\link-to-sub"));
+        unlink("compat-test-dir/link-to-f");
+    } else printf("Skipped the tests of symlinkat(), as symbolic links cannot be created\n");
+    close(sfd);
+    close(dfd);
+    unlink("compat-test-dir/sub/f");
+    check(RemoveDirectoryA("compat-test-dir\\sub") && RemoveDirectoryA("compat-test-dir"));
+
     printf(failures ? "%d checks failed\n" : "compat: all checks passed\n", failures);
     return failures ? 1 : 0;
 }

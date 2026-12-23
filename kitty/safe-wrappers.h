@@ -138,7 +138,6 @@ safe_open(const char *path, int flags, mode_t mode) {
     }
 }
 
-#ifndef _WIN32
 static inline int
 safe_openat(int dirfd, const char *path, int flags, mode_t mode) {
     while (true) {
@@ -147,8 +146,6 @@ safe_openat(int dirfd, const char *path, int flags, mode_t mode) {
         return fd;
     }
 }
-
-#endif
 
 static inline FILE *
 safe_fopen(const char *path, const char *mode) {

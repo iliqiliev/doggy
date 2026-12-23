@@ -1613,7 +1613,7 @@ def lock_with_file(path: str) -> Generator[None, None, None]:
 def rmtree_best_effort(relpath: str, dir_fd: int) -> None:
     import shutil
 
-    shutil.rmtree(relpath, ignore_errors=True, dir_fd=dir_fd)
+    shutil.rmtree(relpath, ignore_errors=True, dir_fd=None if dir_fd < 0 else dir_fd)
 
 
 def mktempdir_in_cache(prefix: str, delete_on_kitty_exit: bool) -> tuple[str, int]:
@@ -1621,7 +1621,8 @@ def mktempdir_in_cache(prefix: str, delete_on_kitty_exit: bool) -> tuple[str, in
 
     ans = os.path.abspath(tempfile.mkdtemp(prefix, dir=cache_dir()))
     try:
-        retval = ans, os.open(ans, os.O_DIRECTORY | os.O_RDONLY)
+        # Python cannot open directories on Windows, the caller does
+        retval = ans, (0 if is_windows else os.open(ans, os.O_DIRECTORY | os.O_RDONLY))
     except OSError as e:
         import errno
         import shutil
@@ -1651,6 +1652,9 @@ def as_file_url(wd: str, *components: str) -> str:
     path = path.replace(os.sep, '/')
     from urllib.parse import quote
 
+    if is_windows:
+        # file:///C:/x for C:\x and file://server/share/x for \\server\share\x
+        return ('file:' if path.startswith('//') else 'file:///') + quote(path, safe='/:')
     return 'file://' + quote(path)
 
 

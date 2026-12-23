@@ -22,6 +22,7 @@ typedef struct DnDCommand {
     size_t payload_sz;
     int32_t cell_x, cell_y, pixel_x, pixel_y;
     uint32_t operation;
+    uint32_t symlink_target_type; // 0 unknown, 1 file, 2 directory
 } DnDCommand;
 
 // A command of the smooth scrolling protocol, see docs/smooth-scrolling-protocol.rst

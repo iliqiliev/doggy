@@ -2475,8 +2475,6 @@ class TestDnDProtocol(BaseTest):
         4. Mark the text/uri-list item as requesting remote files.
         5. Send the text/uri-list data via t=e escape codes.
         """
-        if os.name == 'nt':
-            self.skipTest('Remote drags of files are not supported on Windows yet')
         # Register with a different machine_id to make is_remote_client=True
         parse_bytes(screen, _osc(f'{DND_CODE};t=o:x=1;different-machine-id'))
         parse_bytes(screen, client_drag_offer_mimes(operations, mimes, client_id=client_id))
@@ -2527,10 +2525,13 @@ class TestDnDProtocol(BaseTest):
     def test_remote_drag_symlink_with_target_type(self) -> None:
         """Symlinks sent via t=k with the T key are accepted, at top level and in directories.
 
-        kitty does not need the type of the target to create symlinks so it only
-        has to accept escape codes carrying the key, which older versions did not.
+        Except on Windows, kitty does not need the type of the target to create
+        symlinks so it only has to accept escape codes carrying the key, which
+        older versions did not. Windows makes links to directories differently.
         """
         import os
+        import stat
+        import sys
 
         uri_list = b'file:///home/user/link\r\nfile:///home/user/dir/\r\n'
         with dnd_test_window() as (screen, cap):
@@ -2546,9 +2547,14 @@ class TestDnDProtocol(BaseTest):
             self._assert_no_output(cap)
             self.assert_drag_data_complete(cap)
             link = dnd_test_probe_state(cap.window_id, 'drag_remote_item_path:0')
-            self.ae(os.readlink(link), '../target')
+            self.ae(os.readlink(link).replace(os.sep, '/'), '../target')
             dir_path = dnd_test_probe_state(cap.window_id, 'drag_remote_item_path:1')
-            self.ae(os.readlink(os.path.join(dir_path, 'child')), 'file.txt')
+            child = os.path.join(dir_path, 'child')
+            self.ae(os.readlink(child), 'file.txt')
+            if sys.platform == 'win32':
+                # The targets do not exist, so only T says which kind of link to make
+                self.assertTrue(os.lstat(link).st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
+                self.assertFalse(os.lstat(child).st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
 
     def test_remote_drag_single_directory(self) -> None:
         """Transfer a directory with entries via t=k with X=handle (>1)."""

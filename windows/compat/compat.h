@@ -27,7 +27,10 @@
 // Honored by open(): symbolic links and junctions are not followed, open()
 // fails with ELOOP for them. A bit the C runtime does not use.
 #define O_NOFOLLOW 0x10000000
-#define O_DIRECTORY 0
+// Honored by open(): the path must be a directory, which is opened as a file
+// descriptor of its handle, for use with the *at() functions below. A bit the
+// C runtime does not use.
+#define O_DIRECTORY 0x20000000
 
 typedef unsigned int uid_t;
 typedef unsigned int gid_t;
@@ -107,3 +110,14 @@ typedef struct {
 // the file while it is open. The open() of the C runtime allows none of these.
 int compat_open(const char *path, int flags, ...);
 #define open(...) compat_open(__VA_ARGS__)
+
+// The *at() functions, with paths relative to directories opened with
+// O_DIRECTORY. Directories are opened so that they cannot be renamed or
+// removed while they are open, so their paths keep referring to them.
+#define AT_FDCWD -100
+int openat(int dirfd, const char *path, int flags, ...);
+int mkdirat(int dirfd, const char *path, int mode);
+int symlinkat(const char *target, int dirfd, const char *path);
+// Like symlinkat() with the type of the target, 1 for a file and 2 for a
+// directory, which Windows needs, or 0 to look at the target
+int symlinkat_of_type(const char *target, int dirfd, const char *path, unsigned type);

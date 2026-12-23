@@ -18,7 +18,7 @@ parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
     size_t sz;
     (void)sz;
 
-    enum KEYS { type = 't', more = 'm', client_id = 'i', operation = 'o', cell_x = 'x', cell_y = 'y', pixel_x = 'X', pixel_y = 'Y' };
+    enum KEYS { type = 't', more = 'm', client_id = 'i', operation = 'o', cell_x = 'x', cell_y = 'y', pixel_x = 'X', pixel_y = 'Y', symlink_target_type = 'T' };
 
     enum KEYS key = 'a';
     if (parser_buf[pos] == ';') state = AFTER_VALUE;
@@ -37,6 +37,7 @@ parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
                     case cell_y: value_state = INT; break;
                     case pixel_x: value_state = INT; break;
                     case pixel_y: value_state = INT; break;
+                    case symlink_target_type: value_state = UINT; break;
                     default: value_state = SKIP_VALUE; break;
                 }
                 break;
@@ -112,6 +113,7 @@ parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
                     U(more);
                     U(client_id);
                     U(operation);
+                    U(symlink_target_type);
                     default: break;
                 }
                 state = AFTER_VALUE;
@@ -155,7 +157,7 @@ parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
     }
 
     REPORT_VA_COMMAND(
-        "K s {sc sI sI sI si si si si ss#}",
+        "K s {sc sI sI sI sI si si si si ss#}",
         self->window_id,
         "dnd_command",
         "type",
@@ -166,6 +168,8 @@ parse_dnd_code(PS *self, uint8_t *parser_buf, const size_t parser_buf_pos) {
         (unsigned int)g.client_id,
         "operation",
         (unsigned int)g.operation,
+        "symlink_target_type",
+        (unsigned int)g.symlink_target_type,
         "cell_x",
         (int)g.cell_x,
         "cell_y",

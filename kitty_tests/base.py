@@ -773,9 +773,10 @@ class BaseTest(TestCase):
         return options
 
     def cmd_to_run_python_code(self, code):
-        from kitty.constants import kitty_exe
+        from kitty.constants import kitty_console_exe
 
-        return [kitty_exe(), '+runpy', code]
+        # The console program on Windows, as the code runs in a terminal
+        return [kitty_console_exe(), '+runpy', code]
 
     def create_screen(self, cols=5, lines=5, scrollback=5, cell_width=10, cell_height=20, options=None):
         self.set_options(options)

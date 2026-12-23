@@ -10,11 +10,12 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import unittest
 from contextlib import suppress
 from functools import lru_cache
 
 from kittens.ssh.utils import get_connection_data
-from kitty.constants import is_macos, kitten_exe, kitty_base_dir, runtime_dir
+from kitty.constants import is_macos, is_windows, kitten_exe, kitty_base_dir, runtime_dir
 from kitty.fast_data_types import CURSOR_BEAM, shm_unlink
 from kitty.utils import SSHConnectionData
 
@@ -39,6 +40,14 @@ def files_in(path):
 class SSHKitten(BaseTest):
     @retry_on_failure()
     def test_basic_pty_operations(self):
+        if is_windows:  # ConPTY sends output of its own first, and has no pixel sizes
+            pty = self.create_pty('cmd /c echo hello')
+            pty.wait_till(lambda: pty.screen_contents() != '')
+            self.ae(pty.screen_contents(), 'hello')
+            pty = self.create_pty(self.cmd_to_run_python_code('import os; print(*os.get_terminal_size())'), lines=13, cols=77)
+            pty.wait_till(lambda: pty.screen_contents() != '')
+            self.ae(pty.screen_contents(), '77 13')
+            return
         pty = self.create_pty('echo hello')
         pty.process_input_from_child()
         self.ae(pty.screen_contents(), 'hello')
@@ -352,6 +361,7 @@ env COLORTERM
                 pty = self.check_bootstrap(sh, tdir, test_script=script, SHELL_INTEGRATION_VALUE='', pre_data='before_tarfile')
                 self.ae(pty.screen_contents(), 'UNTAR_DONE\nld:before_tarfile')
 
+    @unittest.skipIf(is_windows, 'The login shell is detected by POSIX shell scripts on the remote host')
     @retry_on_failure()
     def test_ssh_login_shell_detection(self):
         methods = []

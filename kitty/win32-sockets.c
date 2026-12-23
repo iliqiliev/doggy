@@ -228,6 +228,68 @@ win32_socket_peer_is_same_user(int fd) {
     return ans;
 }
 
+int
+win32_socket_send_all(int fd, const void *data, size_t sz) {
+    const char *p = data;
+    while (sz) {
+        const ssize_t n = win32_socket_send(fd, p, sz);
+        if (n < 0) return -1;
+        p += n;
+        sz -= n;
+    }
+    return 0;
+}
+
+int
+win32_unix_connect(const char *path) {
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    if (strlen(path) >= sizeof(addr.sun_path)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    if (!win32_sockets_init()) {
+        errno = EIO;
+        return -1;
+    }
+    memcpy(addr.sun_path, path, strlen(path) + 1);
+    SOCKET s = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s == INVALID_SOCKET) {
+        set_errno_from_wsa(WSAGetLastError());
+        return -1;
+    }
+    SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
+    if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
+        set_errno_from_wsa(WSAGetLastError());
+        closesocket(s);
+        return -1;
+    }
+    return (int)s;
+}
+
+void *
+win32_lock_file(const char *path, bool *in_use) {
+    *in_use = false;
+    // Only one process can have the file open, as it is not shared
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h != INVALID_HANDLE_VALUE) return h;
+    switch (GetLastError()) {
+        case ERROR_SHARING_VIOLATION:
+        case ERROR_ACCESS_DENIED: // while the file of a process that exited is deleted
+            *in_use = true;
+            errno = EADDRINUSE;
+            break;
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_FILE_NOT_FOUND: errno = ENOENT; break;
+        default: errno = EIO; break;
+    }
+    return NULL;
+}
+
+void
+win32_unlock_file(void *lock) {
+    CloseHandle(lock);
+}
+
 static bool
 is_listened_on(const struct sockaddr_un *addr) {
     SOCKET probe = socket(AF_UNIX, SOCK_STREAM, 0);

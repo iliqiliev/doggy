@@ -6,20 +6,19 @@
  */
 
 #ifdef _WIN32
-// The instances talk over UNIX sockets, see the talk thread in
-// child-monitor.c, which is not yet available on Windows
-#include "launcher.h"
-#include <stdio.h>
-#include <stdlib.h>
+// The instances talk over AF_UNIX sockets, which Windows has, with the
+// functions of win32-sockets.h. The instance that listens is the one that
+// holds its lock file open.
+#include "../data-types.h"
 
-void
-single_instance_main(int argc, char *argv[], const CLIOptions *opts) {
-    (void)argv;
-    (void)opts;
-    if (argc == -1) return;
-    fprintf(stderr, "--single-instance is not yet supported on Windows\n");
-    exit(1);
-}
+#include "launcher.h"
+#include "../safe-wrappers.h"
+#include "../win32-sockets.h"
+#include <stdbool.h>
+#include <errno.h>
+#include <stdlib.h>
+#define SOCKET_PATH_MAX 108 // the size of sun_path in struct sockaddr_un
+#define realpath(path, resolved) _fullpath(resolved, path, PATH_MAX)
 #else
 // We rely on data-types.h including Python.h which defines _DARWIN_C_SOURCE
 // which we need for _CS_DARWIN_USER_CACHE_DIR
@@ -36,6 +35,7 @@ single_instance_main(int argc, char *argv[], const CLIOptions *opts) {
 #include <pwd.h>
 #include <sys/types.h>
 #include <stdlib.h>
+#endif
 
 #define CHARSETS_STORAGE static inline
 #define NO_SINGLE_BYTE_CHARSETS
@@ -55,6 +55,28 @@ log_error(const char *fmt, ...) {
     va_end(ar);
 }
 
+#ifdef _WIN32
+typedef struct cleanup_data {
+    int fd1;
+    bool close_fd1;
+    void *lock; // the lock file is deleted when it is closed
+    char path1[SOCKET_PATH_MAX + 16];
+} cleanup_data;
+
+struct {
+    cleanup_data si, notify;
+} cleanup_entries = {0};
+
+static void
+do_cleanup(cleanup_data *d) {
+    if (d->close_fd1) win32_socket_close(d->fd1);
+    d->close_fd1 = false;
+    if (d->path1[0]) unlink(d->path1);
+    d->path1[0] = 0;
+    if (d->lock) win32_unlock_file(d->lock);
+    d->lock = NULL;
+}
+#else
 typedef struct cleanup_data {
     int fd1, fd2;
     bool close_fd1, close_fd2;
@@ -72,6 +94,7 @@ do_cleanup(cleanup_data *d) {
     if (d->close_fd1) safe_close(d->fd1, __FILE__, __LINE__);
     if (d->close_fd2) safe_close(d->fd2, __FILE__, __LINE__);
 }
+#endif
 
 static void
 cleanup(void) {
@@ -86,6 +109,35 @@ do_exit(int code) {
 }
 
 
+#ifdef _WIN32
+static void
+get_socket_dir(char *output, size_t output_capacity) {
+    // These are private to the user
+    const char *candidates[] = {getenv("XDG_RUNTIME_DIR"), getenv("TEMP"), getenv("TMP"), getenv("LOCALAPPDATA")};
+    for (size_t i = 0; i < arraysz(candidates); i++) {
+        const char *x = candidates[i];
+        if (!x || !x[0]) continue;
+        struct stat st;
+        if (stat(x, &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(output, output_capacity, "%s", x);
+            return;
+        }
+    }
+    snprintf(output, output_capacity, "%s", ".");
+}
+
+static void
+socket_path_for(char *output, size_t output_capacity, const char *basename) {
+    char dir[PATH_MAX + 1];
+    get_socket_dir(dir, sizeof(dir));
+    size_t dlen = strlen(dir);
+    while (dlen && (dir[dlen - 1] == '\\' || dir[dlen - 1] == '/')) dir[--dlen] = 0;
+    if ((size_t)snprintf(output, output_capacity, "%s\\%s", dir, basename) >= output_capacity) {
+        fprintf(stderr, "Socket directory has path too long for single instance socket file %s\\%s\n", dir, basename);
+        do_exit(1);
+    }
+}
+#else
 #ifndef __APPLE__
 static bool
 is_ok_tmpdir(const char *x) {
@@ -146,6 +198,7 @@ set_single_instance_socket(int fd) {
     snprintf(buf, sizeof(buf), "%d", fd);
     setenv("KITTY_SI_DATA", buf, 1);
 }
+#endif
 
 typedef struct membuf {
     char *data;
@@ -230,6 +283,177 @@ read_till_eof(FILE *f, membuf *m) {
     fclose(f);
 }
 
+#ifndef _WIN32
+extern char **environ;
+#endif
+
+// The message for the instance that listens, notify_addr is the address to
+// notify on when the OS window of the new instance is closed, or NULL
+static void
+build_message(membuf *output_, int argc, char *argv[], const CLIOptions *opts, const char *notify_addr, size_t notify_addr_len) {
+    membuf session_data = {0};
+    char *session_path = NULL;
+    if (opts->session && opts->session[0]) {
+        if (strcmp(opts->session, "none") == 0) {
+            session_data.data = "none";
+            session_data.used = 4;
+        } else if (strcmp(opts->session, "-") == 0) {
+            read_till_eof(stdin, &session_data);
+            session_path = malloc(PATH_MAX + 8);
+            if (!session_path) fail_on_errno("Failed to alloc space for session_path");
+            if (getcwd(session_path, PATH_MAX + 1) == NULL) fail_on_errno("Failed to getcwd()");
+            char *p = session_path + strlen(session_path);
+            *(p++) = '/';
+            *(p++) = '-';
+            *p = 0;
+        } else {
+            FILE *f = safe_fopen(opts->session, "r");
+            if (f == NULL) fail_on_errno("Failed to open session file for reading");
+            read_till_eof(f, &session_data);
+            session_path = realpath(opts->session, NULL);
+            if (session_path == NULL) fail_on_errno("Failed to call realpath() on session file");
+        }
+    }
+#define output (*output_)
+#define w(literal) write_to_membuf(&output, literal, sizeof(literal) - 1)
+    w("{\"cmd\":\"new_instance\",\"session_data\":");
+    if (session_data.used) write_json_string(&output, session_data.data, session_data.used);
+    else write_json_string(&output, "", 0);
+    w(",\"session_arg\":");
+    if (opts->session && opts->session[0]) write_json_string(&output, opts->session, strlen(opts->session));
+    else write_json_string(&output, "", 0);
+    w(",\"session_path\":");
+    if (session_path && session_path[0]) write_json_string(&output, session_path, strlen(session_path));
+    else write_json_string(&output, "", 0);
+    free(session_path);
+    w(",\"args\":");
+    write_json_string_array(&output, argc, argv);
+    char cwd[4096];
+    if (!getcwd(cwd, sizeof(cwd))) fail_on_errno("Failed to get cwd");
+    w(",\"cwd\":");
+    write_json_string(&output, cwd, strlen(cwd));
+    w(",\"environ\":{");
+    char **e = environ;
+    bool first = true;
+    for (; *e; e++) {
+        const char *eq = strchr(*e, '=');
+        // On Windows the current directories of drives are in variables whose names start with =
+        if (eq && eq != *e) {
+            if (!first) write_to_membuf(&output, ",", 1);
+            first = false;
+            write_json_string(&output, *e, eq - *e);
+            w(":");
+            write_json_string(&output, eq + 1, strlen(eq + 1));
+        }
+    }
+    w("}");
+
+    w(",\"cmdline_args_for_open\":");
+    if (opts->open_url_count) write_json_string_array(&output, opts->open_url_count, opts->open_urls);
+    else w("[]");
+
+    w(",\"notify_on_os_window_death\":");
+    if (notify_addr) write_json_string(&output, notify_addr, notify_addr_len);
+    else w("null");
+
+    w("}");
+#undef w
+#undef output
+}
+
+#ifdef _WIN32
+static void
+talk_to_instance(const char *server_path, int argc, char *argv[], const CLIOptions *opts) {
+    char notify_path[SOCKET_PATH_MAX] = {0};
+    int notify_socket = -1;
+    if (opts->wait_for_single_instance_window_close) {
+        char basename[128], err[1024];
+        snprintf(basename, sizeof(basename), "kitty-os-window-close-notify-%d", getpid());
+        socket_path_for(notify_path, sizeof(notify_path), basename);
+        notify_socket = win32_unix_listen(notify_path, err, sizeof(err));
+        if (notify_socket < 0) {
+            fprintf(stderr, "%s\n", err);
+            do_exit(1);
+        }
+        cleanup_entries.notify.fd1 = notify_socket;
+        cleanup_entries.notify.close_fd1 = true;
+        snprintf(cleanup_entries.notify.path1, sizeof(cleanup_entries.notify.path1), "%s", notify_path);
+    }
+    membuf output = {0};
+    build_message(&output, argc, argv, opts, notify_socket > -1 ? notify_path : NULL, strlen(notify_path));
+    int s = win32_unix_connect(server_path);
+    if (s < 0) fail_on_errno("Failed to connect to single instance socket");
+    // Check the identity of the listening process before sending it our
+    // environment, cwd and session data.
+    if (!win32_socket_peer_is_same_user(s)) {
+        fprintf(stderr, "Refusing to talk to a process at %s that is not running as the same user as us\n", server_path);
+        win32_socket_close(s);
+        do_exit(1);
+    }
+    if (win32_socket_send_all(s, output.data, output.used) != 0) fail_on_errno("Failed to write message to single instance socket");
+    win32_socket_shutdown(s, 2);
+    win32_socket_close(s);
+    if (notify_socket > -1) {
+        while (true) {
+            int fd = win32_socket_accept(notify_socket);
+            if (fd < 0) {
+                if (errno == EINTR || errno == ECONNABORTED) continue;
+                fail_on_errno("Failed to accept connection on notify socket");
+            }
+            // Ignore connections from processes not running as us, they cannot
+            // tell us anything about the death of our OS Window.
+            if (!win32_socket_peer_is_same_user(fd)) {
+                win32_socket_close(fd);
+                continue;
+            }
+            char rbuf;
+            win32_socket_recv(fd, &rbuf, 1);
+            win32_socket_shutdown(fd, 2);
+            win32_socket_close(fd);
+            break;
+        }
+    }
+    do_cleanup(&cleanup_entries.notify);
+}
+
+void
+single_instance_main(int argc, char *argv[], const CLIOptions *opts) {
+    if (argc == -1) {
+        cleanup();
+        return;
+    }
+    char basename[256], path[SOCKET_PATH_MAX], lock_path[SOCKET_PATH_MAX + 16];
+    if (opts->instance_group) snprintf(basename, sizeof(basename), "kitty-ipc-%s", opts->instance_group);
+    else snprintf(basename, sizeof(basename), "kitty-ipc");
+    socket_path_for(path, sizeof(path), basename);
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
+    bool in_use = false;
+    void *lock = win32_lock_file(lock_path, &in_use);
+    if (!lock) {
+        if (!in_use) {
+            fprintf(stderr, "Failed to open the single instance lock file %s with error: %s\n", lock_path, strerror(errno));
+            do_exit(1);
+        }
+        const char *snapshot = getenv("KITTY_RESTORE_LOGOUT_SNAPSHOT");
+        if (snapshot && *snapshot) return; // Restore the saved instance even when another process owns its group.
+        talk_to_instance(path, argc, argv, opts);
+        do_exit(0);
+    }
+    cleanup_entries.si.lock = lock;
+    char err[1024];
+    int s = win32_unix_listen(path, err, sizeof(err));
+    if (s < 0) {
+        fprintf(stderr, "%s\n", err);
+        do_exit(1);
+    }
+    cleanup_entries.si.fd1 = s;
+    cleanup_entries.si.close_fd1 = true;
+    snprintf(cleanup_entries.si.path1, sizeof(cleanup_entries.si.path1), "%s", path);
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d", s);
+    setenv("KITTY_SI_DATA", buf, 1);
+}
+#else
 
 static bool
 bind_unix_socket(int s, const char *basename, struct sockaddr_un *addr, cleanup_data *cleanup) {
@@ -308,88 +532,26 @@ create_unix_socket(void) {
     return s;
 }
 
-extern char **environ;
-
 // The caller must clear cleanup_entries.si.path1 and path2 before calling this, as they
 // may refer to the socket and lock files of the instance we are talking to.
 static void
 talk_to_instance(int s, struct sockaddr_un *server_addr, int argc, char *argv[], const CLIOptions *opts) {
-    membuf session_data = {0};
-    char *session_path = NULL;
-    if (opts->session && opts->session[0]) {
-        if (strcmp(opts->session, "none") == 0) {
-            session_data.data = "none";
-            session_data.used = 4;
-        } else if (strcmp(opts->session, "-") == 0) {
-            read_till_eof(stdin, &session_data);
-            session_path = malloc(PATH_MAX + 8);
-            if (!session_path) fail_on_errno("Failed to alloc space for session_path");
-            if (getcwd(session_path, PATH_MAX + 1) == NULL) fail_on_errno("Failed to getcwd()");
-            char *p = session_path + strlen(session_path);
-            *(p++) = '/';
-            *(p++) = '-';
-            *p = 0;
-        } else {
-            FILE *f = safe_fopen(opts->session, "r");
-            if (f == NULL) fail_on_errno("Failed to open session file for reading");
-            read_till_eof(f, &session_data);
-            session_path = realpath(opts->session, NULL);
-            if (session_path == NULL) fail_on_errno("Failed to call realpath() on session file");
-        }
-    }
-    membuf output = {0};
-#define w(literal) write_to_membuf(&output, literal, sizeof(literal) - 1)
-    w("{\"cmd\":\"new_instance\",\"session_data\":");
-    if (session_data.used) write_json_string(&output, session_data.data, session_data.used);
-    else write_json_string(&output, "", 0);
-    w(",\"session_arg\":");
-    if (opts->session && opts->session[0]) write_json_string(&output, opts->session, strlen(opts->session));
-    else write_json_string(&output, "", 0);
-    w(",\"session_path\":");
-    if (session_path && session_path[0]) write_json_string(&output, session_path, strlen(session_path));
-    else write_json_string(&output, "", 0);
-    free(session_path);
-    w(",\"args\":");
-    write_json_string_array(&output, argc, argv);
-    char cwd[4096];
-    if (!getcwd(cwd, sizeof(cwd))) fail_on_errno("Failed to get cwd");
-    w(",\"cwd\":");
-    write_json_string(&output, cwd, strlen(cwd));
-    w(",\"environ\":{");
-    char **e = environ;
-    for (; *e; e++) {
-        const char *eq = strchr(*e, '=');
-        if (eq) {
-            if (e != environ) write_to_membuf(&output, ",", 1);
-            write_json_string(&output, *e, eq - *e);
-            w(":");
-            write_json_string(&output, eq + 1, strlen(eq + 1));
-        }
-    }
-    w("}");
-
-    w(",\"cmdline_args_for_open\":");
-    if (opts->open_url_count) write_json_string_array(&output, opts->open_url_count, opts->open_urls);
-    else w("[]");
-
-    w(",\"notify_on_os_window_death\":");
     int notify_socket = -1;
+    struct sockaddr_un notify_addr;
+    size_t notify_addr_len = 0;
     if (opts->wait_for_single_instance_window_close) {
         notify_socket = create_unix_socket();
         cleanup_entries.notify.fd1 = notify_socket;
         cleanup_entries.notify.close_fd1 = true;
-        struct sockaddr_un server_addr;
         char addr[128];
         snprintf(addr, sizeof(addr), "kitty-os-window-close-notify-%d-%d", getpid(), geteuid());
-        if (!bind_unix_socket(notify_socket, addr, &server_addr, &cleanup_entries.notify)) fail_on_errno("Failed to bind notification socket");
-        size_t len = strlen(server_addr.sun_path);
-        if (len == 0) len = 1 + strlen(server_addr.sun_path + 1);
+        if (!bind_unix_socket(notify_socket, addr, &notify_addr, &cleanup_entries.notify)) fail_on_errno("Failed to bind notification socket");
+        notify_addr_len = strlen(notify_addr.sun_path);
+        if (notify_addr_len == 0) notify_addr_len = 1 + strlen(notify_addr.sun_path + 1);
         if (listen(notify_socket, 5) != 0) fail_on_errno("Failed to listen on notify socket");
-        write_json_string(&output, server_addr.sun_path, len);
-    } else w("null");
-
-    w("}");
-#undef w
+    }
+    membuf output = {0};
+    build_message(&output, argc, argv, opts, notify_socket > -1 ? notify_addr.sun_path : NULL, notify_addr_len);
     size_t addr_len = sizeof(sa_family_t);
     if (!server_addr->sun_path[0]) addr_len += 1 + strlen(server_addr->sun_path + 1);
     else addr_len = sizeof(*server_addr);

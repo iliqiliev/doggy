@@ -34,6 +34,16 @@ bool win32_socket_is_unix(int fd);
 // Is the process at the other end of this connected AF_UNIX socket running as
 // the same user as this one?
 bool win32_socket_peer_is_same_user(int fd);
+// Sends all of data, returning 0, or -1 with errno set
+int win32_socket_send_all(int fd, const void *data, size_t sz);
+// Connects a new socket to the AF_UNIX socket at path, in UTF-8. Returns -1
+// with errno set on failure.
+int win32_unix_connect(const char *path);
+// Opens and locks the file at path, which is deleted when it is unlocked, as
+// when this process exits. Returns NULL with in_use set when another process
+// has it locked, or with errno set on other failures.
+void *win32_lock_file(const char *path, bool *in_use);
+void win32_unlock_file(void *lock);
 // Listens on a new AF_UNIX socket at path, in UTF-8, replacing a socket there
 // that no process listens on. Returns -1 with errno set and the error in
 // error_message on failure.

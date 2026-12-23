@@ -133,7 +133,7 @@ fast_data_types: $(OUT)/kitty/fast_data_types.pyd
 # console window is created for it, see attach_to_parent_console(). kitty.com is
 # the same as a console program, which shells wait for, run for kitty typed in a
 # shell, as .com comes before .exe in PATHEXT.
-LAUNCHER_SOURCES = $(addprefix ../kitty/launcher/,main.c single-instance.c cmdline.c)
+LAUNCHER_SOURCES = $(addprefix ../kitty/launcher/,main.c single-instance.c cmdline.c) ../kitty/win32-sockets.c
 $(OUT)/kitty.ico: make-icon.py ../logo/kitty.png ../logo/kitty-128.png
 	python3 make-icon.py $@ ../logo/kitty.png ../logo/kitty-128.png
 
@@ -142,7 +142,7 @@ $(OUT)/kitty.res.o: kitty.rc utf8.manifest $(OUT)/kitty.ico
 
 LAUNCHER_BUILD = $(CC) $(KITTY_CFLAGS) -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
 		-DKITTY_VERSION='"$(subst $(space),.,$(KITTY_VERSION))"' -DKITTY_LIB_PATH='"../lib/kitty"' \
-		-o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt
+		-o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt -lws2_32
 LAUNCHER_DEPS = $(LAUNCHER_SOURCES) $(wildcard ../kitty/launcher/*.h) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(GENERATED) Makefile
 
 $(OUT)/kitty.exe: $(LAUNCHER_DEPS)

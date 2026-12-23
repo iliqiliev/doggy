@@ -1054,6 +1054,9 @@ def win32_descendants(pid: int) -> list[tuple[int, str]]:
 def win32_unix_listen(path: str) -> int:
     pass
 
+def win32_unix_send(path: str, data: bytes) -> None:
+    pass
+
 def spawn_in_conpty(
     exe: str | None, cwd: str | None, argv: tuple[str, ...], env: tuple[str, ...], cols: int, rows: int, stdin_handle: int = 0
 ) -> tuple[int, int]:

@@ -3023,6 +3023,12 @@ class Boss:
     def notify_on_os_window_death(self, address: str) -> None:
         import socket
 
+        if is_windows:  # Python on Windows has no AF_UNIX sockets
+            from .fast_data_types import win32_unix_send
+
+            with suppress(Exception):
+                win32_unix_send(address, b'c')
+            return
         s = socket.socket(family=socket.AF_UNIX)
         with suppress(Exception):
             s.connect(address)

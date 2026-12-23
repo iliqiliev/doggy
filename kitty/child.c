@@ -82,6 +82,24 @@ win32_descendants_py(PyObject *self UNUSED, PyObject *pid_) {
 }
 
 static PyObject *
+win32_unix_send_py(PyObject *self UNUSED, PyObject *args) {
+    const char *path, *data;
+    Py_ssize_t sz;
+    if (!PyArg_ParseTuple(args, "sy#", &path, &data, &sz)) return NULL;
+    int ret = -1;
+    Py_BEGIN_ALLOW_THREADS;
+    int fd = win32_unix_connect(path);
+    if (fd > -1) {
+        ret = win32_socket_send_all(fd, data, sz);
+        win32_socket_shutdown(fd, 2);
+        win32_socket_close(fd);
+    }
+    Py_END_ALLOW_THREADS;
+    if (ret != 0) return PyErr_SetFromErrnoWithFilename(PyExc_OSError, path);
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 win32_unix_listen_py(PyObject *self UNUSED, PyObject *args) {
     const char *path;
     if (!PyArg_ParseTuple(args, "s", &path)) return NULL;
@@ -95,6 +113,8 @@ win32_unix_listen_py(PyObject *self UNUSED, PyObject *args) {
 }
 
 static PyMethodDef module_methods[] = {
+    {"win32_unix_send", (PyCFunction)win32_unix_send_py, METH_VARARGS,
+     "win32_unix_send(path, data) -> None\n\nSend data to the AF_UNIX socket at path, which Python on Windows cannot do."},
     {"win32_unix_listen", (PyCFunction)win32_unix_listen_py, METH_VARARGS,
      "win32_unix_listen(path) -> fd\n\nListen on a new AF_UNIX socket at path, which Python on Windows cannot do."},
     {"win32_descendants", (PyCFunction)win32_descendants_py, METH_O,

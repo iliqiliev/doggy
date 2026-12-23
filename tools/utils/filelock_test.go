@@ -1,5 +1,8 @@
 // License: GPLv3 Copyright: 2024, Kovid Goyal, <kovid at kovidgoyal.net>
 
+// Windows locks only files, through handles, see filelock_windows_test.go
+//go:build !windows
+
 package utils
 
 import (

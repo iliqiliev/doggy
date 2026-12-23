@@ -1,5 +1,8 @@
 // License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
 
+// kitty does not pass the process exit token in a pipe on Windows
+//go:build !windows
+
 package tui
 
 import (

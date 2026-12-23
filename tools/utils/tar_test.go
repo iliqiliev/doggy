@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -226,6 +227,11 @@ func TestTarExtractHardlinks(t *testing.T) {
 		if err := os.WriteFile(outside_file, []byte("outside"), 0600); err != nil {
 			t.Fatal(err)
 		}
+		// 0600 on POSIX systems, 0666 on Windows, which has no permission bits
+		before, err := os.Stat(outside_file)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for i := range entries {
 			entries[i].linkname = strings.ReplaceAll(entries[i].linkname, "PARENT", parent)
 		}
@@ -239,7 +245,7 @@ func TestTarExtractHardlinks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode().Perm() != 0600 {
+		if st.Mode() != before.Mode() {
 			t.Fatalf("Permissions of file outside destination were changed: %v", st.Mode())
 		}
 	}
@@ -278,6 +284,9 @@ func TestTarExtractReadOnlyDirectory(t *testing.T) {
 }
 
 func TestTarExtractUnsearchableParentDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no permissions to search directories")
+	}
 	dest := t.TempDir()
 	parent := filepath.Join(dest, "a")
 	t.Cleanup(func() {

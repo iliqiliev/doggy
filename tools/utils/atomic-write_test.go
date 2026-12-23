@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -31,13 +32,16 @@ func TestAtomicWriteFileSymlinkChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, l := range links {
-		if actual, err := os.Readlink(l.path); err != nil || actual != l.target {
+		// os.Symlink() stores targets with the separator of the OS
+		if actual, err := os.Readlink(l.path); err != nil || actual != filepath.FromSlash(l.target) {
 			t.Errorf("Symlink %s changed: %q %v", l.path, actual, err)
 		}
 	}
 	target := filepath.Join("real", "target")
 	assert_file_contents(t, target, "new contents")
-	if st, err := os.Stat(target); err != nil || st.Mode().Perm() != 0o640 {
+	// Windows only has a read-only attribute
+	want_perm := IfElse(runtime.GOOS == "windows", os.FileMode(0o666), os.FileMode(0o640))
+	if st, err := os.Stat(target); err != nil || st.Mode().Perm() != want_perm {
 		t.Fatalf("Incorrect target permissions: %v %v", st, err)
 	}
 	if entries, err := os.ReadDir("real"); err != nil || len(entries) != 1 || entries[0].Name() != "target" {
@@ -56,7 +60,7 @@ func TestAtomicWriteFileSymlinkFailure(t *testing.T) {
 			if err := AtomicWriteFile(dest, strings.NewReader("new contents"), 0o600); err == nil {
 				t.Error("Expected write to fail with a missing parent directory or a symlink loop")
 			}
-			if actual, err := os.Readlink(dest); err != nil || actual != link {
+			if actual, err := os.Readlink(dest); err != nil || actual != filepath.FromSlash(link) {
 				t.Errorf("Symlink at destination changed: %q %v", actual, err)
 			}
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "link" {

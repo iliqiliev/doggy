@@ -881,6 +881,11 @@ get_nth_file_url(const char *uri_list, size_t uri_list_sz, int n, char **path_ou
         *error_out = "EINVAL";
         return false;
     }
+#ifdef _WIN32
+    // file:///C:/x is C:/x, a path without a drive is on the current drive
+    if (((path[1] | 0x20) >= 'a' && (path[1] | 0x20) <= 'z') && path[2] == ':' && (path[3] == '/' || path[3] == 0))
+        memmove(path, path + 1, strlen(path));
+#endif
     *path_out = strdup(path);
     if (!*path_out) {
         *error_out = "ENOMEM";
@@ -2138,6 +2143,19 @@ parse_errno_name(const uint8_t *data, size_t sz) {
 static int
 open_item_tmpfile(void) {
     int fd = -1;
+#ifdef _WIN32
+    // There is no /tmp, and an open file cannot be deleted, so it is deleted
+    // when it is closed, which Windows does when kitty ends in any way
+    const char *tmp = getenv("TEMP");
+    if (!tmp || !tmp[0]) tmp = getenv("TMP");
+    if (!tmp || !tmp[0]) tmp = ".";
+    char name[PATH_MAX];
+    if (snprintf(name, sizeof(name), "%s/kitty-dnd-XXXXXX", tmp) >= (int)sizeof(name)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return mkostemp(name, O_CLOEXEC | _O_TEMPORARY | _O_SHORT_LIVED);
+#endif
 #ifdef O_TMPFILE
     fd = safe_open("/tmp", O_TMPFILE | O_CLOEXEC | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
 #endif

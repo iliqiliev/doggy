@@ -33,6 +33,15 @@ from .base import BaseTest, parse_bytes
 # ---- helpers ----------------------------------------------------------------
 
 
+def file_uri(path: str) -> str:
+    # file:///C:/x on Windows
+    if os.name == 'nt':
+        from pathlib import Path
+
+        return Path(path).as_uri()
+    return f'file://{path}'
+
+
 def _osc(payload: str) -> bytes:
     """Wrap *payload* in an OSC escape sequence (OSC payload ST)."""
     return f'\x1b]{payload}\x1b\\'.encode()
@@ -775,7 +784,7 @@ class TestDnDProtocol(BaseTest):
         with tempfile.TemporaryDirectory() as root:
             with open(os.path.join(root, 'secret.txt'), 'wb') as f:
                 f.write(b'secret data')
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 # Get a directory handle for root.
@@ -832,7 +841,7 @@ class TestDnDProtocol(BaseTest):
             f.write(content)
             fpath = f.name
         try:
-            uri_list = f'file://{fpath}\r\n'.encode()
+            uri_list = f'{file_uri(fpath)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -858,7 +867,7 @@ class TestDnDProtocol(BaseTest):
             f.write(content)
             fpath = f.name
         try:
-            uri_list = f'file://{fpath}\r\n'.encode()
+            uri_list = f'{file_uri(fpath)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -891,7 +900,7 @@ class TestDnDProtocol(BaseTest):
         with tempfile.NamedTemporaryFile(delete=False) as f:
             fpath = f.name
         try:
-            uri_list = f'file://{fpath}\r\n'.encode()
+            uri_list = f'{file_uri(fpath)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 100))  # out of range
@@ -926,6 +935,8 @@ class TestDnDProtocol(BaseTest):
 
     def test_uri_non_regular_file_returns_einval(self) -> None:
         """URI file request for a non-regular file (e.g. /dev/null) returns EINVAL."""
+        if os.name == 'nt':
+            self.skipTest('There are no special files in the filesystems of Windows')
         uri_list = b'file:///dev/null\r\n'
         with dnd_test_window() as (screen, cap):
             self._setup_uri_drop(screen, cap, uri_list)
@@ -945,7 +956,7 @@ class TestDnDProtocol(BaseTest):
         with tempfile.TemporaryDirectory() as root:
             broken_link = os.path.join(root, 'broken.txt')
             os.symlink(does_not_exist, broken_link)
-            uri_list = f'file://{broken_link}\r\n'.encode()
+            uri_list = f'{file_uri(broken_link)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -956,7 +967,7 @@ class TestDnDProtocol(BaseTest):
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'broken symlink response must have X=1')
                 self.assertNotIn('T', r_events[0]['meta'], 'target type of a broken symlink is unknown and must be omitted')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
-                self.ae(target, does_not_exist.encode())
+                self.ae(target, does_not_exist.replace(os.sep, '/').encode())  # / is the separator on Windows too
 
     def test_uri_non_broken_symlink_to_file_transmitted_as_symlink(self) -> None:
         """A non-broken symlink to a regular file is transmitted as a symlink (X=1) with the target path."""
@@ -970,7 +981,7 @@ class TestDnDProtocol(BaseTest):
                 f.write(content)
             link_path = os.path.join(root, 'link.txt')
             os.symlink(real_file, link_path)
-            uri_list = f'file://{link_path}\r\n'.encode()
+            uri_list = f'{file_uri(link_path)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -981,7 +992,7 @@ class TestDnDProtocol(BaseTest):
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'symlink to file must have X=1')
                 self.assertEqual(r_events[0]['meta'].get('T'), '1', 'symlink to file must have T=1')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
-                self.ae(target, real_file.encode())
+                self.ae(target, real_file.replace(os.sep, '/').encode())  # / is the separator on Windows too
 
     def test_uri_non_broken_symlink_to_directory_transmitted_as_symlink(self) -> None:
         """A non-broken symlink to a directory is transmitted as a symlink (X=1) with the target path."""
@@ -995,7 +1006,7 @@ class TestDnDProtocol(BaseTest):
                 f.write('hello')
             link_path = os.path.join(root, 'linkdir')
             os.symlink(real_dir, link_path)
-            uri_list = f'file://{link_path}\r\n'.encode()
+            uri_list = f'{file_uri(link_path)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1006,7 +1017,7 @@ class TestDnDProtocol(BaseTest):
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'symlink to directory must have X=1')
                 self.assertEqual(r_events[0]['meta'].get('T'), '2', 'symlink to directory must have T=2')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
-                self.ae(target, real_dir.encode())
+                self.ae(target, real_dir.replace(os.sep, '/').encode())  # / is the separator on Windows too
 
     def test_uri_directory_transfer_tree(self) -> None:
         """Full directory tree (>= 3 levels deep) transfer: listing, sub-dirs, file integrity.
@@ -1037,7 +1048,7 @@ class TestDnDProtocol(BaseTest):
             w(bc_content, 'b', 'c.txt')
             w(bde_content, 'b', 'd', 'e.txt')
 
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
 
@@ -1166,7 +1177,7 @@ class TestDnDProtocol(BaseTest):
 
         with tempfile.TemporaryDirectory() as root:
             open(os.path.join(root, 'f.txt'), 'w').close()
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1194,7 +1205,7 @@ class TestDnDProtocol(BaseTest):
 
         with tempfile.TemporaryDirectory() as root:
             open(os.path.join(root, 'only.txt'), 'w').close()
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1217,7 +1228,7 @@ class TestDnDProtocol(BaseTest):
 
         with tempfile.TemporaryDirectory() as root:
             open(os.path.join(root, 'hello.txt'), 'w').close()
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1239,7 +1250,7 @@ class TestDnDProtocol(BaseTest):
             with open(real_file, 'w') as f:
                 f.write('real content')
             os.symlink('real.txt', os.path.join(root, 'link.txt'))
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1275,7 +1286,7 @@ class TestDnDProtocol(BaseTest):
         with tempfile.TemporaryDirectory() as root:
             os.mkdir(os.path.join(root, 'subdir'))
             os.symlink('subdir', os.path.join(root, 'link_to_dir'))
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1310,7 +1321,7 @@ class TestDnDProtocol(BaseTest):
             with open(real_file, 'w') as f:
                 f.write('content')
             os.symlink(real_file, os.path.join(root, 'abs_link.txt'))
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1329,7 +1340,7 @@ class TestDnDProtocol(BaseTest):
                 self.assertTrue(r_events)
                 self.assertEqual(r_events[0]['meta'].get('X'), '1')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
-                self.ae(target, real_file.encode())
+                self.ae(target, real_file.replace(os.sep, '/').encode())  # / is the separator on Windows too
 
     def test_dir_regular_file_no_symlink_flag(self) -> None:
         """Regular files in directories must NOT have the X=1 flag."""
@@ -1339,7 +1350,7 @@ class TestDnDProtocol(BaseTest):
         with tempfile.TemporaryDirectory() as root:
             with open(os.path.join(root, 'regular.txt'), 'w') as f:
                 f.write('hello')
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1370,7 +1381,7 @@ class TestDnDProtocol(BaseTest):
             with open(os.path.join(root, 'data.bin'), 'wb') as f:
                 f.write(b'\x00\x01\x02\x03')
             os.symlink('data.bin', os.path.join(root, 'alias.bin'))
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1410,7 +1421,7 @@ class TestDnDProtocol(BaseTest):
             with open(os.path.join(sub, 'target.txt'), 'w') as f:
                 f.write('nested target')
             os.symlink('target.txt', os.path.join(sub, 'nested_link.txt'))
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1448,7 +1459,7 @@ class TestDnDProtocol(BaseTest):
         with tempfile.TemporaryDirectory() as root:
             with open(os.path.join(root, 'first.txt'), 'w') as f:
                 f.write('first file')
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1477,7 +1488,7 @@ class TestDnDProtocol(BaseTest):
                 f.write('resolved content')
             link = os.path.join(root, 'link.txt')
             os.symlink(real, link)
-            uri_list = f'file://{link}\r\n'.encode()
+            uri_list = f'{file_uri(link)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1488,7 +1499,7 @@ class TestDnDProtocol(BaseTest):
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'top-level symlink to file must have X=1')
                 self.assertEqual(r_events[0]['meta'].get('T'), '1', 'top-level symlink to file must have T=1')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
-                self.ae(target, real.encode())
+                self.ae(target, real.replace(os.sep, '/').encode())  # / is the separator on Windows too
 
     def test_top_level_symlink_to_dir_transmitted_as_symlink(self) -> None:
         """Top-level symlink to directory in URI list is transmitted as a symlink (X=1) with the target path."""
@@ -1502,7 +1513,7 @@ class TestDnDProtocol(BaseTest):
                 f.write('inside')
             link = os.path.join(root, 'linkdir')
             os.symlink(sub, link)
-            uri_list = f'file://{link}\r\n'.encode()
+            uri_list = f'{file_uri(link)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -1513,7 +1524,7 @@ class TestDnDProtocol(BaseTest):
                 self.assertEqual(r_events[0]['meta'].get('X'), '1', 'top-level symlink to directory must have X=1')
                 self.assertEqual(r_events[0]['meta'].get('T'), '2', 'top-level symlink to directory must have T=2')
                 target = b''.join(e['payload'] for e in r_events if e['payload'])
-                self.ae(target, sub.encode())
+                self.ae(target, sub.replace(os.sep, '/').encode())  # / is the separator on Windows too
 
     def test_window_close_during_transfer_no_leak(self) -> None:
         """Closing the window while dir handles are open frees all resources (no crash)."""
@@ -1522,7 +1533,7 @@ class TestDnDProtocol(BaseTest):
 
         with tempfile.TemporaryDirectory() as root:
             open(os.path.join(root, 'f.txt'), 'w').close()
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             # The context manager calls dnd_test_cleanup_fake_window on exit,
             # which calls drop_free_data → drop_free_dir_handles.
             with dnd_test_window() as (screen, cap):
@@ -2254,7 +2265,7 @@ class TestDnDProtocol(BaseTest):
             f.write(content)
             fpath = f.name
         try:
-            uri_list = f'file://{fpath}\r\n'.encode()
+            uri_list = f'{file_uri(fpath)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -2294,7 +2305,7 @@ class TestDnDProtocol(BaseTest):
 
         with tempfile.TemporaryDirectory() as root:
             open(os.path.join(root, 'file.txt'), 'w').close()
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -2321,7 +2332,7 @@ class TestDnDProtocol(BaseTest):
         with tempfile.TemporaryDirectory() as root:
             with open(os.path.join(root, 'f.txt'), 'wb') as f:
                 f.write(content)
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -2353,7 +2364,7 @@ class TestDnDProtocol(BaseTest):
 
         with tempfile.TemporaryDirectory() as root:
             open(os.path.join(root, 'only.txt'), 'w').close()
-            uri_list = f'file://{root}\r\n'.encode()
+            uri_list = f'{file_uri(root)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
                 parse_bytes(screen, client_request_uri_data(2, 1))
@@ -2381,7 +2392,7 @@ class TestDnDProtocol(BaseTest):
             f.write(file_content)
             fpath = f.name
         try:
-            uri_list = f'file://{fpath}\r\n'.encode()
+            uri_list = f'{file_uri(fpath)}\r\n'.encode()
             with dnd_test_window() as (screen, cap):
                 self._setup_uri_drop(screen, cap, uri_list)
 
@@ -2464,6 +2475,8 @@ class TestDnDProtocol(BaseTest):
         4. Mark the text/uri-list item as requesting remote files.
         5. Send the text/uri-list data via t=e escape codes.
         """
+        if os.name == 'nt':
+            self.skipTest('Remote drags of files are not supported on Windows yet')
         # Register with a different machine_id to make is_remote_client=True
         parse_bytes(screen, _osc(f'{DND_CODE};t=o:x=1;different-machine-id'))
         parse_bytes(screen, client_drag_offer_mimes(operations, mimes, client_id=client_id))

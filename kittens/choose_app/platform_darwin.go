@@ -336,6 +336,10 @@ func icon_theme_name(*XDGDirs) string { return "" }
 
 func is_app_bundle(path string) bool { return strings.HasSuffix(path, ".app") }
 
+// The file whose modification time is used for the icon of the bundle, as
+// that of the bundle directory does not change when the application is updated
+func app_bundle_stat_path(path string) string { return filepath.Join(path, "Contents", "Info.plist") }
+
 // find_icon_paths returns the paths to the icons, which for applications are
 // the paths to their bundles
 func find_icon_paths(dirs *XDGDirs, theme string, px int, names []string) map[string]string {

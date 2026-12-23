@@ -1,7 +1,6 @@
 package choose_app
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -391,6 +390,7 @@ func (w *windows_apps) entry_for(progid string) *DesktopEntry {
 			}
 		}
 	}
+	e.Icon = icon_for(progid, key, is_application, args)
 	// the description of the type of file, such as Text Document
 	if desc, err := reg_string(registry.CLASSES_ROOT, progid, ""); err == nil {
 		e.Comment = load_indirect_string(desc)
@@ -413,6 +413,44 @@ func (w *windows_apps) entry_for(progid string) *DesktopEntry {
 	w.db.by_id[e.ID] = e
 	w.db.apps = append(w.db.apps, e)
 	return e
+}
+
+// icon_for returns the icon of the application of the ProgID: the logo of
+// packaged applications, which is a file, or an icon resource, path,index
+func icon_for(progid, key string, is_application bool, args []string) string {
+	if key == "folder" || key == "directory" {
+		return filepath.Join(os.Getenv("SystemRoot"), "explorer.exe") + ",0"
+	}
+	if logo, err := reg_string(registry.CLASSES_ROOT, progid+`\Application`, "ApplicationIcon"); err == nil && logo != "" {
+		if p := load_indirect_string(logo); p != "" && filepath.IsAbs(p) {
+			return p
+		}
+	}
+	default_icon, _ := reg_string(registry.CLASSES_ROOT, progid+`\DefaultIcon`, "")
+	if strings.Contains(default_icon, "%") {
+		// often a REG_SZ with variables, rather than a REG_EXPAND_SZ
+		if x, err := registry.ExpandString(default_icon); err == nil {
+			default_icon = x
+		}
+	}
+	if strings.HasPrefix(default_icon, "@") {
+		default_icon = load_indirect_string(default_icon)
+	}
+	if _, _, ok := parse_icon_resource(default_icon); !ok && !(filepath.IsAbs(default_icon) && strings.EqualFold(filepath.Ext(default_icon), ".png")) {
+		default_icon = ""
+	}
+	// the DefaultIcon of ProgIDs other than those of programs is the icon of
+	// the type of file, that of their program is used, if it is not a host
+	// for other programs, such as rundll32
+	if is_application && default_icon != "" {
+		return default_icon
+	}
+	if len(args) > 0 {
+		if base := strings.ToLower(filepath.Base(args[0])); base != "rundll32.exe" && base != "cmd.exe" && strings.HasSuffix(base, ".exe") && filepath.IsAbs(args[0]) {
+			return args[0] + ",0"
+		}
+	}
+	return default_icon
 }
 
 // scan finds the applications registered for Open with: the programs that
@@ -542,17 +580,7 @@ func LoadAppDatabase() *AppDatabase {
 	return db
 }
 
-// The icons of applications are in their executables, which are not
-// rendered yet, icons that are files and icon themes in the XDG directories
-// are used, as on Linux
+// The icons of applications are resources of their programs, see
+// icon_windows.go, icons that are files and icon themes in the XDG
+// directories are also used, as on Linux
 func icon_theme_name(dirs *XDGDirs) string { return dirs.IconThemeName() }
-
-func find_icon_paths(dirs *XDGDirs, theme string, px int, names []string) map[string]string {
-	return dirs.FindIcons(theme, px, names...)
-}
-
-func is_app_bundle(string) bool { return false }
-
-func render_app_bundle_icon(src, output_path string, px int) error {
-	return errors.New("rendering the icons of application bundles is only supported on macOS")
-}

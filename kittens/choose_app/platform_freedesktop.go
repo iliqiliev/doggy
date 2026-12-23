@@ -33,6 +33,8 @@ func find_icon_paths(dirs *XDGDirs, theme string, px int, names []string) map[st
 
 func is_app_bundle(string) bool { return false }
 
+func app_bundle_stat_path(path string) string { return path }
+
 func render_app_bundle_icon(src, output_path string, px int) error {
 	return errors.New("rendering the icons of application bundles is only supported on macOS")
 }

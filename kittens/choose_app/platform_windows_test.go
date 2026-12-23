@@ -1,6 +1,7 @@
 package choose_app
 
 import (
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,5 +91,50 @@ func TestWindowsShellOpen(t *testing.T) {
 	}
 	if err := shell_open_with_class("Folder", folder); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWindowsIcons(t *testing.T) {
+	for src, expected := range map[string]string{
+		`C:\Windows\notepad.exe,0`:              `C:\Windows\notepad.exe`,
+		`"C:\Program Files\x\app.exe",-101`:     `C:\Program Files\x\app.exe`,
+		`%SystemRoot%\system32\imageres.dll,-3`: ``,
+		`C:\x\logo.png`:                         ``,
+		`C:\x\name,with,commas.dll`:             `C:\x\name,with,commas.dll`,
+	} {
+		path, _, ok := parse_icon_resource(src)
+		if ok != (expected != "") || path != utils.IfElse(ok, expected, "") {
+			t.Errorf("%s: %#v %v", src, path, ok)
+		}
+	}
+	notepad := filepath.Join(os.Getenv("SystemRoot"), "system32", "notepad.exe")
+	out := filepath.Join(t.TempDir(), "icon.png")
+	if err := render_app_bundle_icon(notepad+",0", out, 48); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != 48 || b.Dy() != 48 {
+		t.Fatalf("the icon is %v", b)
+	}
+	opaque, transparent := 0, 0
+	for y := range 48 {
+		for x := range 48 {
+			if _, _, _, a := img.At(x, y).RGBA(); a == 0xffff {
+				opaque++
+			} else if a == 0 {
+				transparent++
+			}
+		}
+	}
+	if opaque == 0 || transparent == 0 {
+		t.Fatalf("the icon has %d opaque and %d transparent pixels", opaque, transparent)
 	}
 }

@@ -160,9 +160,7 @@ func (r *IconRenderer) Render(src string, px int) (string, error) {
 	}
 	stat_path := src
 	if bundle {
-		// the modification time of the bundle directory does not change when
-		// the application is updated
-		stat_path = filepath.Join(src, "Contents", "Info.plist")
+		stat_path = app_bundle_stat_path(src)
 	}
 	st, err := os.Stat(stat_path)
 	if err != nil {

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from unittest.mock import patch
 
-from kitty.constants import SOFTWARE_GPU_DRIVERS, available_gpu_drivers, gpu_driver_path, kitty_exe
+from kitty.constants import SOFTWARE_GPU_DRIVERS, available_gpu_drivers, gpu_driver_path, is_windows, kitty_exe
 from kitty.fast_data_types import Color, test_cursor_blink_easing_function
 from kitty.options.utils import DELETE_ENV_VAR, EasingFunction, ImePreeditStyle, build_action_aliases, to_color
 from kitty.utils import log_error, shlex_split
@@ -231,7 +231,7 @@ class TestConfParsing(BaseTest):
                 (session,) = parse_session(f'launch {command}', defaults, environ={'SESSION_DIR': '/tmp/session', 'COMMAND_ARG': 'expanded'})
                 spec = session.tabs[0].windows[0].launch_spec
                 assert isinstance(spec, LaunchSpec)
-                self.ae(spec.opts.cwd, '/tmp/session')
+                self.ae(spec.opts.cwd, os.path.abspath('/tmp/session'))  # gets a drive on Windows
                 self.ae(spec.args, ['bash', '$COMMAND_ARG'])
 
     def test_session_discovery(self):
@@ -552,12 +552,14 @@ def launcher(self):
         cp = subprocess.run([kexe, '+testing-launcher-code'] + args, env=env, stdout=subprocess.PIPE)
         self.assertEqual(cp.returncode, 0)
         ans = {}
+        # Lines end with \r\n on Windows, where paths have drives with :, and
+        # splitlines() would split on the \x1e separators too
         for line in cp.stdout.decode().split('\n'):
+            line = line.rstrip('\r')
             if not line:
                 continue
-            try:
-                key, val = line.split(':')
-            except ValueError:
+            key, sep, val = line.partition(':')
+            if not sep:
                 raise AssertionError(f'Unexpected output from launcher: {line!r}\n{cp.stdout.decode()}')
             if '\x1e' in val:
                 val = [x for x in val.split('\x1e') if x]
@@ -901,15 +903,18 @@ def conf_parsing(self):
         print('globinclude glob/*', file=f)
         print('envinclude ENVINCLUDE', file=f)
         print('geninclude g.py', file=f)
-        print('geninclude g', file=f)
+        # Windows runs only executables, which are known by their extensions
+        gen = 'g.bat' if is_windows else 'g'
+        print(f'geninclude {gen}', file=f)
     with open(os.path.join(self.tdir, 'g.py'), 'w') as g:
         print('print("background_opacity .77")', file=g)
         print('print("background_blur 77")', file=g)
-    with open(os.path.join(self.tdir, 'g'), 'w') as g:
-        print('#!/bin/sh', file=g)
+    with open(os.path.join(self.tdir, gen), 'w') as g:
+        print('@echo off' if is_windows else '#!/bin/sh', file=g)
         print('echo background_image_linear y', file=g)
         print('echo background_image_layout clamped', file=g)
-        os.chmod(g.fileno(), 0o700)
+        if not is_windows:
+            os.chmod(g.fileno(), 0o700)
     os.environ['ENVINCLUDE'] = 'cursor yellow'
     opts = p(f'include {f.name}', num_err=0)
     os.environ.pop('ENVINCLUDE')

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1403,7 +1404,8 @@ func TestFiles(t *testing.T) {
 		t.Fatalf("the message is %q", a.message)
 	}
 	command("e " + filepath.Join(dir, "missing"))
-	if !strings.Contains(a.message, "no such file") || a.name != p3 || len(a.files.paths) != 4 {
+	not_found := utils.IfElse(runtime.GOOS == "windows", "cannot find the file", "no such file")
+	if !strings.Contains(a.message, not_found) || a.name != p3 || len(a.files.paths) != 4 {
 		t.Fatalf("the message is %q, the files: %q", a.message, a.files.paths)
 	}
 	// A failed :edit keeps the current document so it can be read again.
@@ -1556,7 +1558,13 @@ func TestShellCommands(t *testing.T) {
 		}
 		press(t, a, "enter")
 	}
-	t.Setenv("SHELL", "/bin/sh")
+	shell, cat, count, first, quoted := "/bin/sh", "cat", "wc -l", "head -n 1", "'some file'"
+	if runtime.GOOS == "windows" {
+		// the shell is cmd, which has none of these programs
+		shell, cat, count, first, quoted = os.Getenv("ComSpec"), `findstr "^"`, `find /c /v ""`, `findstr "^"`, `"some file"`
+	}
+	t.Setenv("SHELL", shell)
+	output := func() string { return strings.ReplaceAll(term.String(), "\r\n", "\n") }
 	// no program is run until the terminal replied, as it could read the
 	// token to read the data of images with
 	a.terminal_replied = false
@@ -1565,26 +1573,26 @@ func TestShellCommands(t *testing.T) {
 		t.Fatalf("a program was run before the terminal replied: %q %q", term.String(), a.message)
 	}
 	a.terminal_replied = true
-	if got := a.expand_command("echo % 100%%"); got != "echo 'some file' 100%" {
+	if got := a.expand_command("echo % 100%%"); got != "echo "+quoted+" 100%" {
 		t.Fatalf("expanded to %q", got)
 	}
 	run([]string{"!"}, "echo hello")
-	if !strings.HasPrefix(term.String(), "hello\n") || !strings.Contains(term.String(), "Press Enter") {
+	if !strings.HasPrefix(output(), "hello\n") || !strings.Contains(output(), "Press Enter") {
 		t.Fatalf("the output is %q", term.String())
 	}
 	// the rows shown, from a mark to them, or from the start
 	press(t, a, "1", "0", "j")
-	run([]string{"|", "."}, "cat")
-	if !strings.HasPrefix(term.String(), "line 10\nline 11\nline 12\nline 13\nline 14\n\r\n") {
+	run([]string{"|", "."}, cat)
+	if !strings.HasPrefix(output(), "line 10\nline 11\nline 12\nline 13\nline 14\n\n") {
 		t.Fatalf("the output is %q", term.String())
 	}
 	press(t, a, "m", "a", "2", "0", "j")
-	run([]string{"|", "a"}, "wc -l")
-	if got := strings.TrimSpace(strings.Split(term.String(), "\n")[0]); got != "25" {
+	run([]string{"|", "a"}, count)
+	if got := strings.TrimSpace(strings.Split(output(), "\n")[0]); got != "25" {
 		t.Fatalf("%q lines were piped", got)
 	}
-	run([]string{"|", "^"}, "head -n 1")
-	if !strings.HasPrefix(term.String(), "line 0\n") {
+	run([]string{"|", "^"}, first)
+	if !strings.HasPrefix(output(), "line 0\n") {
 		t.Fatalf("the output is %q", term.String())
 	}
 	if a.prompt != nil || a.message != "" {

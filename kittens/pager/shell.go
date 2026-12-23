@@ -6,12 +6,9 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
-	"github.com/kovidgoyal/kitty/tools/utils/shlex"
 )
 
 var _ = fmt.Print
@@ -19,14 +16,6 @@ var _ = fmt.Print
 // Running shell commands, as ! and | do in less: the pager is suspended, the
 // command is run in the terminal, and Enter is waited for, so that its output
 // can be read, before the pager is shown again.
-
-// The shell that runs commands
-func user_shell() string {
-	if sh := os.Getenv("SHELL"); sh != "" {
-		return sh
-	}
-	return "/bin/sh"
-}
 
 // The command, with % replaced by the path of the file shown, as in less,
 // %% for a %
@@ -40,7 +29,7 @@ func (self *app) expand_command(command string) string {
 			b.WriteByte('%')
 			i++
 		case self.input_path != "":
-			b.WriteString(shlex.Quote(self.input_path))
+			b.WriteString(quote_for_shell(user_shell(), self.input_path))
 		default:
 			b.WriteByte('%')
 		}
@@ -64,7 +53,7 @@ func (self *app) open_terminal() (io.ReadWriteCloser, error) {
 	if self.terminal_for_commands != nil {
 		return self.terminal_for_commands()
 	}
-	return os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	return open_controlling_terminal()
 }
 
 // Run the command with the shell, in the terminal, with the text as its
@@ -80,9 +69,9 @@ func (self *app) run_shell_command(command string, input io.Reader) error {
 		self.message = "Waiting for the terminal to reply, try again"
 		return self.draw()
 	}
-	args := []string{user_shell()}
+	shell := user_shell()
 	if command != "" {
-		args = append(args, "-c", self.expand_command(command))
+		command = self.expand_command(command)
 	}
 	err := self.suspend_and_run(func() error {
 		term, err := self.open_terminal()
@@ -90,8 +79,12 @@ func (self *app) run_shell_command(command string, input io.Reader) error {
 			return err
 		}
 		defer term.Close()
-		cmd := exec.Command(args[0], args[1:]...)
+		cmd := shell_command(shell, command)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = term, term, term
+		if c, ok := term.(*console); ok {
+			// the console itself, rather than pipes to it
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.out
+		}
 		if input != nil {
 			cmd.Stdin = input
 		}

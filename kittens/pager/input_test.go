@@ -5,6 +5,7 @@ package pager
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,8 +72,12 @@ func TestReadInput(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- read_input(f, s, input_options{follow: true}, func() {}) }()
 	wait_for_source_data(t, s, "a\nb\n")
-	w, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	// not O_APPEND, with which Windows does not allow truncating the file
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Seek(0, io.SeekEnd); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = w.WriteString("c\n"); err != nil {
@@ -80,6 +85,9 @@ func TestReadInput(t *testing.T) {
 	}
 	wait_for_source_data(t, s, "a\nb\nc\n")
 	if err = w.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = w.WriteString("x\n"); err != nil {

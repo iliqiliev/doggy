@@ -7,11 +7,13 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/vt"
 )
 
@@ -102,7 +104,8 @@ func TestSaveWithImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
+	// Windows has only a read-only attribute
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != utils.IfElse(runtime.GOOS == "windows", os.FileMode(0o666), 0o600) {
 		t.Fatalf("the file is readable by others: %v %v", st, err)
 	}
 	if !bytes.HasSuffix(saved, []byte(text)) {

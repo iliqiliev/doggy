@@ -10,10 +10,10 @@
 #include <windows.h>
 
 static int failures = 0;
-#define check(x)                                                             \
-    if (!(x)) {                                                              \
-        failures++;                                                          \
-        printf("FAILED line %d: %s (errno: %d)\n", __LINE__, #x, errno);     \
+#define check(x)                                                         \
+    if (!(x)) {                                                          \
+        failures++;                                                      \
+        printf("FAILED line %d: %s (errno: %d)\n", __LINE__, #x, errno); \
     }
 
 int
@@ -55,7 +55,11 @@ main(void) {
     check(access(tmp, F_OK) != 0);
     // fopen() opens files in binary mode by default
     FILE *bf = fopen("compat-test-binary", "w");
-    check(bf && fputs("a\nb\x1a" "c", bf) >= 0);
+    check(
+        bf && fputs(
+                  "a\nb\x1a"
+                  "c",
+                  bf) >= 0);
     fclose(bf);
     bf = fopen("compat-test-binary", "r");
     check(bf && fread(buf, 1, sizeof(buf), bf) == 5);
@@ -74,7 +78,7 @@ main(void) {
     WCHAR wname[64];
     MultiByteToWideChar(CP_UTF8, 0, uname, -1, wname, 64);
     check(GetFileAttributesW(wname) != INVALID_FILE_ATTRIBUTES); // the name is right
-    check(unlink(uname) == 0); // while it is open
+    check(unlink(uname) == 0);                                   // while it is open
     close(fd);
     check(GetFileAttributesW(wname) == INVALID_FILE_ATTRIBUTES);
     check(open("compat-test-missing", O_RDONLY) == -1 && errno == ENOENT);

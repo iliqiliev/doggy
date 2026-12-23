@@ -3945,8 +3945,7 @@ static void
 on_win32_notification_event(unsigned long long id, int event) {
     if (!win32_notification_callback_obj) return;
     PyGILState_STATE gstate = PyGILState_Ensure();
-    PyObject *ret = PyObject_CallFunction(
-        win32_notification_callback_obj, "Ks", id, event == WIN32_NOTIFICATION_ACTIVATED ? "activated" : "closed");
+    PyObject *ret = PyObject_CallFunction(win32_notification_callback_obj, "Ks", id, event == WIN32_NOTIFICATION_ACTIVATED ? "activated" : "closed");
     if (ret) Py_DECREF(ret);
     else PyErr_Print();
     PyGILState_Release(gstate);

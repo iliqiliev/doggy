@@ -1314,7 +1314,8 @@ num_cached_in_ram(PyObject *self, PyObject *args UNUSED) {
 }
 
 
-#define MW(name, arg_type) {#name, (PyCFunction)py##name, arg_type, NULL}
+#define MW(name, arg_type) \
+    { #name, (PyCFunction)py##name, arg_type, NULL }
 static PyMethodDef methods[] = {
     MW(ensure_state, METH_NOARGS),
     {"add", add, METH_VARARGS, NULL},

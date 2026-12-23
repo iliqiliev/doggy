@@ -32,7 +32,7 @@ sysroot = os.path.join(build, 'sysroot')
 dest = os.path.join(build, 'bundle', 'kitty')
 pe_imports = runpy.run_path(os.path.join(src, 'windows', 'fetch-deps.py'), run_name='bundle')['pe_imports']
 # The version of Python in the sysroot
-PYVER = os.path.basename(glob.glob(os.path.join(sysroot, 'lib', 'python3.*'))[0])[len('python'):]
+PYVER = os.path.basename(glob.glob(os.path.join(sysroot, 'lib', 'python3.*'))[0])[len('python') :]
 # The parts of the standard library kitty does not need
 STDLIB_SKIP = {'test', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'lib2to3', '__pycache__', 'site-packages', 'config-' + PYVER}
 SLANG_DLLS = 'slang-compiler.dll', 'slang-glslang.dll', 'slang-glsl-module.dll'
@@ -134,7 +134,15 @@ def compile_shaders(libdir: str) -> None:
     env = dict(os.environ, WINEDEBUG='-all')
     # Run from the source tree, as it uses setup.py, the intermediate files are kept between runs
     script = os.path.join('kitty', 'shaders', 'slang.py')
-    cmd = ['wine', os.path.join(dest, 'bin', 'kitty.exe'), '+launch', script, f'--targets={targets}', os.path.join(build, 'shaders'), os.path.join(libdir, 'shaders')]
+    cmd = [
+        'wine',
+        os.path.join(dest, 'bin', 'kitty.exe'),
+        '+launch',
+        script,
+        f'--targets={targets}',
+        os.path.join(build, 'shaders'),
+        os.path.join(libdir, 'shaders'),
+    ]
     subprocess.check_call(cmd, cwd=src, env=env)
 
 

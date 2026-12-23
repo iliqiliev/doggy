@@ -114,7 +114,11 @@ win32_kernel_object_owned_by_current_user(void *handle) {
     bool ok = false;
     HANDLE token;
     if (owner && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-        union { TOKEN_USER user; TOKEN_OWNER owner; char buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } info;
+        union {
+            TOKEN_USER user;
+            TOKEN_OWNER owner;
+            char buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+        } info;
         DWORD len;
         if (GetTokenInformation(token, TokenUser, &info, sizeof(info), &len) && EqualSid(owner, info.user.User.Sid)) ok = true;
         else if (GetTokenInformation(token, TokenOwner, &info, sizeof(info), &len) && EqualSid(owner, info.owner.Owner)) ok = true;
@@ -395,13 +399,18 @@ create_pipe(HANDLE *ours, HANDLE *theirs, bool ours_reads) {
     WCHAR name[128];
     unsigned rnd = 0;
     rand_s(&rnd);
-    swprintf(
-        name, sizeof(name) / sizeof(name[0]), L"\\\\.\\pipe\\kitty-%lu-%ld-%08x", GetCurrentProcessId(), InterlockedIncrement(&counter), rnd);
+    swprintf(name, sizeof(name) / sizeof(name[0]), L"\\\\.\\pipe\\kitty-%lu-%ld-%08x", GetCurrentProcessId(), InterlockedIncrement(&counter), rnd);
     // One instance only, created first and connected to at once, so that no
     // other program can connect to it
     *ours = CreateNamedPipeW(
-        name, (ours_reads ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 128 * 1024, 128 * 1024, 0, NULL);
+        name,
+        (ours_reads ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1,
+        128 * 1024,
+        128 * 1024,
+        0,
+        NULL);
     if (*ours == INVALID_HANDLE_VALUE) {
         set_errno_from_last_error();
         return false;
@@ -621,9 +630,7 @@ static _Thread_local char error_message[1024];
 static void
 set_error_message(const char *what, DWORD code) {
     WCHAR buf[512] = {0};
-    if (!FormatMessageW(
-            FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, buf, sizeof(buf) / sizeof(buf[0]), NULL))
-        buf[0] = 0;
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, code, 0, buf, sizeof(buf) / sizeof(buf[0]), NULL)) buf[0] = 0;
     for (size_t n = wcslen(buf); n && (buf[n - 1] == L'\r' || buf[n - 1] == L'\n' || buf[n - 1] == L'.'); n--) buf[n - 1] = 0;
     char msg[512] = {0};
     WideCharToMultiByte(CP_UTF8, 0, buf, -1, msg, sizeof(msg), NULL, NULL);
@@ -637,14 +644,15 @@ win32_last_error_message(void) {
 
 static BOOL CALLBACK
 load_conpty(INIT_ONCE *once, void *param, void **ctx) {
-    (void)once; (void)param; (void)ctx;
+    (void)once;
+    (void)param;
+    (void)ctx;
     // kitty always uses its own copy of ConPTY, in a folder conpty next to the
     // module with this code. The ConPTY of Windows is too old in many of the
     // versions kitty supports, loses graphics, reorders output and is slow.
     WCHAR path[MAX_PATH + 32];
     HMODULE self = NULL;
-    if (!GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)load_conpty, &self)) {
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)load_conpty, &self)) {
         conpty.error = GetLastError();
         return TRUE;
     }
@@ -719,7 +727,8 @@ static SRWLOCK exited_lock = SRWLOCK_INIT;
 
 static void CALLBACK
 on_child_exit(PTP_CALLBACK_INSTANCE instance, void *data, PTP_WAIT wait, TP_WAIT_RESULT result) {
-    (void)instance; (void)result;
+    (void)instance;
+    (void)result;
     Running *r = data;
     DWORD code = 0;
     GetExitCodeProcess(r->process, &code);
@@ -839,8 +848,15 @@ free_spawn_data(SpawnData *d) {
 
 pid_t
 win32_spawn(
-    const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, void *stdin_handle,
-    void *extra_handle, int *pty_fd) {
+    const char *exe,
+    const char *const *argv,
+    const char *cwd,
+    const char *const *env,
+    unsigned cols,
+    unsigned rows,
+    void *stdin_handle,
+    void *extra_handle,
+    int *pty_fd) {
     InitOnceExecuteOnce(&conpty_once, load_conpty, NULL, NULL);
     if (!conpty.create) {
         set_error_message("Failed to load conpty\\conpty.dll", conpty.error);
@@ -853,7 +869,13 @@ win32_spawn(
         return -1;
     }
     SpawnData d = {0};
-#define fail(msg, code, err)                      {                                                 set_error_message(msg, code);                 free_spawn_data(&d);                          errno = err;                                  return -1;                                }
+#define fail(msg, code, err)          \
+    {                                 \
+        set_error_message(msg, code); \
+        free_spawn_data(&d);          \
+        errno = err;                  \
+        return -1;                    \
+    }
     for (const char *const *a = argv; *a; a++) {
         WCHAR *w = to_wide(*a);
         if (!w) fail("An argument is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
@@ -877,8 +899,8 @@ win32_spawn(
     const int fd = win32_pty_pipes(&d.their_input, &d.their_output);
     if (fd < 0) fail("Failed to create the pipes for ConPTY", GetLastError(), errno);
     Pipe *p = lookup_kind(fd, PIPE);
-    const HRESULT hr = conpty.create(
-        (COORD){(SHORT)(cols > 32767 ? 32767 : cols), (SHORT)(rows > 32767 ? 32767 : rows)}, d.their_input, d.their_output, 0, &p->pc);
+    const HRESULT hr =
+        conpty.create((COORD){(SHORT)(cols > 32767 ? 32767 : cols), (SHORT)(rows > 32767 ? 32767 : rows)}, d.their_input, d.their_output, 0, &p->pc);
     if (FAILED(hr)) {
         win32_pipe_close(fd);
         fail("CreatePseudoConsole() failed", (DWORD)hr, EIO);
@@ -924,8 +946,16 @@ win32_spawn(
     si.lpAttributeList = d.attrs;
     PROCESS_INFORMATION pi = {0};
     if (!CreateProcessW(
-            d.exe, d.cmdline.data, NULL, NULL, num_inherited > 0, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env ? d.env.data : NULL,
-            d.cwd, &si.StartupInfo, &pi)) {
+            d.exe,
+            d.cmdline.data,
+            NULL,
+            NULL,
+            num_inherited > 0,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+            env ? d.env.data : NULL,
+            d.cwd,
+            &si.StartupInfo,
+            &pi)) {
         const DWORD code = GetLastError();
         win32_pipe_close(fd);
         char msg[256];
@@ -1019,8 +1049,12 @@ ensure_notification_icon(void) {
     }
     if (!notification_icon_added) {
         NOTIFYICONDATAW nid = {
-            .cbSize = sizeof(nid), .hWnd = notification_window, .uID = 1, .uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP,
-            .uCallbackMessage = NOTIFICATION_MESSAGE, .hIcon = app_icon(false)};
+            .cbSize = sizeof(nid),
+            .hWnd = notification_window,
+            .uID = 1,
+            .uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP,
+            .uCallbackMessage = NOTIFICATION_MESSAGE,
+            .hIcon = app_icon(false)};
         wcscpy(nid.szTip, L"kitty");
         if (!Shell_NotifyIconW(NIM_ADD, &nid)) {
             set_error_message("Shell_NotifyIconW(NIM_ADD) failed", GetLastError());
@@ -1052,8 +1086,12 @@ win32_show_notification(unsigned long long id, const char *title, const char *bo
     notification_callback = callback;
     if (!ensure_notification_icon()) return false;
     NOTIFYICONDATAW nid = {
-        .cbSize = sizeof(nid), .hWnd = notification_window, .uID = 1, .uFlags = NIF_INFO,
-        .dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON, .hBalloonIcon = app_icon(true)};
+        .cbSize = sizeof(nid),
+        .hWnd = notification_window,
+        .uID = 1,
+        .uFlags = NIF_INFO,
+        .dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON,
+        .hBalloonIcon = app_icon(true)};
     // Windows shows no balloon without text
     if (!body || !body[0]) {
         body = title;
@@ -1068,7 +1106,7 @@ win32_show_notification(unsigned long long id, const char *title, const char *bo
         set_error_message("Shell_NotifyIconW(NIM_MODIFY) failed", GetLastError());
         return false;
     }
-    if (current_notification != id) end_current_notification(WIN32_NOTIFICATION_CLOSED);  // replaced
+    if (current_notification != id) end_current_notification(WIN32_NOTIFICATION_CLOSED); // replaced
     current_notification = id;
     return true;
 }

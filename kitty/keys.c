@@ -295,7 +295,13 @@ send_win32_key_to_child(id_type window_id, const GLFWkeyevent *ev) {
     size_t n = ev->text && ev->text[0] ? utf8_to_utf16(ev->text, units, arraysz(units)) : 0;
     if (!n) units[n++] = console_char_for_key(ev);
     for (size_t i = 0; i < n; i++) write_win32_key_event(window_id, ev->native_key, scancode, extended, units[i], down, 1);
-    debug("sent key to child as win32 input (window_id: %llu): vk: 0x%x scancode: 0x%x char: 0x%x down: %d\n", window_id, ev->native_key, scancode, units[0], down);
+    debug(
+        "sent key to child as win32 input (window_id: %llu): vk: 0x%x scancode: 0x%x char: 0x%x down: %d\n",
+        window_id,
+        ev->native_key,
+        scancode,
+        units[0],
+        down);
 }
 
 // Text, such as from an input method, as key events with no key

@@ -79,7 +79,8 @@ class TestSingleInstance(BaseTest):
         with ExitStack() as stack:
             GENERIC_WRITE, OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE = 0x40000000, 4, 0x100, 0x04000000
             lock = _winapi.CreateFile(
-                f'{path}.lock', GENERIC_WRITE, 0, _winapi.NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, _winapi.NULL)
+                f'{path}.lock', GENERIC_WRITE, 0, _winapi.NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, _winapi.NULL
+            )
             stack.callback(_winapi.CloseHandle, lock)
             stack.callback(path.unlink, missing_ok=True)
             server = stack.enter_context(socket.socket(fileno=win32_unix_listen(str(path))))

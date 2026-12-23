@@ -1052,7 +1052,8 @@ load_image_data(
                     } else unlink(fname);
                 }
 #ifndef _WIN32
-                else if (transmission_type == 's') shm_unlink(fname);
+                else if (transmission_type == 's')
+                    shm_unlink(fname);
 #endif
             }
             load_data->loading_completed_successfully = ok;
@@ -3951,8 +3952,7 @@ pycreate_canvas(PyObject *self UNUSED, PyObject *args) {
 }
 
 static PyMethodDef module_methods[] = {
-    M(shm_write, METH_VARARGS), M(shm_unlink, METH_VARARGS),
-    M(create_canvas, METH_VARARGS), {NULL, NULL, 0, NULL} /* Sentinel */
+    M(shm_write, METH_VARARGS), M(shm_unlink, METH_VARARGS), M(create_canvas, METH_VARARGS), {NULL, NULL, 0, NULL} /* Sentinel */
 };
 
 

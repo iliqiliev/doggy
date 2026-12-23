@@ -148,8 +148,14 @@ create_pipe(HANDLE *ours, HANDLE *theirs, bool ours_reads, Child *c) {
     // One instance only, created first, and connected to at once by us, so
     // that no other program can connect to it
     *ours = CreateNamedPipeW(
-        name, (ours_reads ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 128 * 1024, 128 * 1024, 0, NULL);
+        name,
+        (ours_reads ? PIPE_ACCESS_INBOUND : PIPE_ACCESS_OUTBOUND) | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+        1,
+        128 * 1024,
+        128 * 1024,
+        0,
+        NULL);
     if (*ours == INVALID_HANDLE_VALUE) die("CreateNamedPipeW()");
     // ConPTY uses its end synchronously
     *theirs = CreateFileW(name, ours_reads ? GENERIC_WRITE : GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
@@ -197,8 +203,7 @@ spawn(const WCHAR *cmdline, short cols, short rows) {
     free(cl);
     DeleteProcThreadAttributeList(si.lpAttributeList);
     free(si.lpAttributeList);
-    if (!RegisterWaitForSingleObject(&c->exit_wait, c->pi.hProcess, on_exit, c, INFINITE, WT_EXECUTEONLYONCE))
-        die("RegisterWaitForSingleObject()");
+    if (!RegisterWaitForSingleObject(&c->exit_wait, c->pi.hProcess, on_exit, c, INFINITE, WT_EXECUTEONLYONCE)) die("RegisterWaitForSingleObject()");
     c->started_at = now();
     return c;
 }
@@ -439,7 +444,12 @@ test_output(void) {
     c->pc = NULL;
     const double close_took = now() - closed_at;
     run(&c, 1, exited_and_drained, 5);
-    check(c->eof, "end of file after ClosePseudoConsole()", "after %.0f ms, ClosePseudoConsole() took %.0f ms", (c->eof_at - closed_at) * 1000, close_took * 1000);
+    check(
+        c->eof,
+        "end of file after ClosePseudoConsole()",
+        "after %.0f ms, ClosePseudoConsole() took %.0f ms",
+        (c->eof_at - closed_at) * 1000,
+        close_took * 1000);
     close_child(c);
 }
 
@@ -494,7 +504,13 @@ test_output_throughput(void) {
     double t = now();
     bool done = run(&c, 1, has_exited, 60);
     double took = now() - t;
-    check(done, "64 KB blocks", "%.0f MB in %.2f s, %.1f MB/s received, %.0f bytes per read", blocks * 64000 / 1e6, took, c->bytes_read / took / 1e6,
+    check(
+        done,
+        "64 KB blocks",
+        "%.0f MB in %.2f s, %.1f MB/s received, %.0f bytes per read",
+        blocks * 64000 / 1e6,
+        took,
+        c->bytes_read / took / 1e6,
         c->reads ? (double)c->bytes_read / c->reads : 0.);
     check(c->reads_pended == 0, "reads of available data complete at once", "%zu of %zu pended", c->reads_pended, c->reads);
     close_child(c);
@@ -515,8 +531,13 @@ test_output_throughput(void) {
     t = now();
     done = run(&c, 1, has_exited, 60);
     took = now() - t;
-    out("  %-44s %-5s %.0f MB in %.2f s, %.1f MB/s received, %.0f bytes per read\n", "cmd /c type", done ? "" : "FAIL", size / 1e6, took,
-        c->bytes_read / took / 1e6, c->reads ? (double)c->bytes_read / c->reads : 0.);
+    out("  %-44s %-5s %.0f MB in %.2f s, %.1f MB/s received, %.0f bytes per read\n",
+        "cmd /c type",
+        done ? "" : "FAIL",
+        size / 1e6,
+        took,
+        c->bytes_read / took / 1e6,
+        c->reads ? (double)c->bytes_read / c->reads : 0.);
     if (!done) failures++;
     close_child(c);
     DeleteFileA(path);
@@ -528,7 +549,8 @@ test_input_throughput(void) {
     Child *c = spawn(
         L"powershell.exe -NoProfile -NonInteractive -Command \"$n = 0; while (($l = [Console]::ReadLine()) -ne 'END') { $n += $l.Length }; "
         L"Write-Output ('TOTAL=' + $n)\"",
-        120, 40);
+        120,
+        40);
     const int num = 3000, len = 100;
     char line[128];
     memset(line, 'x', len);
@@ -543,7 +565,14 @@ test_input_throughput(void) {
     want_text = "TOTAL=";
     run(&c, 1, has_want_text, 2);
     const long total = number_after(c, "TOTAL=");
-    check(exited && total == (long)num * len, "child read all of it", "%ld of %d characters in %.2f s, %.0f KB/s", total, num * len, took, num * (len + 1) / took / 1e3);
+    check(
+        exited && total == (long)num * len,
+        "child read all of it",
+        "%ld of %d characters in %.2f s, %.0f KB/s",
+        total,
+        num * len,
+        took,
+        num * (len + 1) / took / 1e3);
     out("  %-44s       %zu of %zu writes pended\n", "large writes", c->writes_pended, c->writes);
     close_child(c);
 }

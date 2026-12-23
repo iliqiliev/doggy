@@ -1051,7 +1051,6 @@ def win32_window_id(os_window_id: int) -> int:
 def win32_descendants(pid: int) -> list[tuple[int, str]]:
     pass
 
-
 def win32_handle_owned_by_current_user(handle: int) -> bool:
     pass
 
@@ -1091,9 +1090,14 @@ def win32_memory_of_process(pid: int) -> int:
 def win32_reap_child() -> tuple[int, int]:
     pass
 
-
 def spawn_in_conpty(
-    exe: str | None, cwd: str | None, argv: tuple[str, ...], env: tuple[str, ...], cols: int, rows: int, stdin_handle: int = 0,
+    exe: str | None,
+    cwd: str | None,
+    argv: tuple[str, ...],
+    env: tuple[str, ...],
+    cols: int,
+    rows: int,
+    stdin_handle: int = 0,
     extra_handle: int = 0,
 ) -> tuple[int, int]:
     pass

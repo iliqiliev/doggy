@@ -206,9 +206,13 @@ describe_event(Buffer *b, const INPUT_RECORD *r, bool native) {
         if (native) {
             const DWORD s = k->dwControlKeyState;
             snprintf(
-                buf, sizeof(buf), "<vk=%u%s%s%s>", k->wVirtualKeyCode, s & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED) ? " ctrl" : "",
-                s & SHIFT_PRESSED ? " shift" : "", s & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED) ? " alt" : ""
-            );
+                buf,
+                sizeof(buf),
+                "<vk=%u%s%s%s>",
+                k->wVirtualKeyCode,
+                s & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED) ? " ctrl" : "",
+                s & SHIFT_PRESSED ? " shift" : "",
+                s & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED) ? " alt" : "");
             append_str(b, buf);
             return;
         }
@@ -232,9 +236,7 @@ describe_event(Buffer *b, const INPUT_RECORD *r, bool native) {
         }
     } else if (r->EventType == MOUSE_EVENT) {
         const MOUSE_EVENT_RECORD *m = &r->Event.MouseEvent;
-        snprintf(
-            buf, sizeof(buf), "<mouse x=%d y=%d buttons=%lx flags=%lx>", m->dwMousePosition.X, m->dwMousePosition.Y, m->dwButtonState, m->dwEventFlags
-        );
+        snprintf(buf, sizeof(buf), "<mouse x=%d y=%d buttons=%lx flags=%lx>", m->dwMousePosition.X, m->dwMousePosition.Y, m->dwButtonState, m->dwEventFlags);
         append_str(b, buf);
     }
 }
@@ -380,13 +382,13 @@ answer_queries(Session *s) {
             continue;
         }
         bool matched = false, partial = false;
-#define match(query, reply)                                        \
-    if (!matched) {                                                \
-        const size_t n = strlen(query);                            \
-        if (left >= n && memcmp(p, query, n) == 0) {               \
-            send_to_child(s, reply);                               \
-            s->answered_upto += n;                                 \
-            matched = true;                                        \
+#define match(query, reply)                                                 \
+    if (!matched) {                                                         \
+        const size_t n = strlen(query);                                     \
+        if (left >= n && memcmp(p, query, n) == 0) {                        \
+            send_to_child(s, reply);                                        \
+            s->answered_upto += n;                                          \
+            matched = true;                                                 \
         } else if (left < n && memcmp(p, query, left) == 0) partial = true; \
     }
         for (size_t i = 0; i < arraysz(query_tests); i++) match(query_tests[i].query, query_tests[i].reply_from_terminal);

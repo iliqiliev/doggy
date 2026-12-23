@@ -312,11 +312,11 @@ is_unix_socket_file(const char *path) {
 
 int
 win32_unix_listen(const char *path, char *error_message, size_t error_message_sz) {
-#define fail(...)                                                    \
-    {                                                                \
-        snprintf(error_message, error_message_sz, __VA_ARGS__);      \
-        if (s != INVALID_SOCKET) closesocket(s);                     \
-        return -1;                                                   \
+#define fail(...)                                               \
+    {                                                           \
+        snprintf(error_message, error_message_sz, __VA_ARGS__); \
+        if (s != INVALID_SOCKET) closesocket(s);                \
+        return -1;                                              \
     }
     SOCKET s = INVALID_SOCKET;
     struct sockaddr_un addr = {.sun_family = AF_UNIX};

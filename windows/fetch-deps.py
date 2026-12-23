@@ -37,10 +37,7 @@ SIMDE_URL = f'https://github.com/simd-everywhere/simde/releases/download/v{SIMDE
 # Microsoft's redistributable version of ConPTY, MIT licensed, newer than the one in Windows
 CONPTY_VERSION = '1.25.261109001'
 CONPTY_SHA256 = '3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09'
-CONPTY_URL = (
-    'https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/'
-    f'{CONPTY_VERSION}/microsoft.windows.console.conpty.{CONPTY_VERSION}.nupkg'
-)
+CONPTY_URL = f'https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/{CONPTY_VERSION}/microsoft.windows.console.conpty.{CONPTY_VERSION}.nupkg'
 SLANG_VERSION = '2026.14.1'
 SLANG_SHA256 = '5ed0a59d650a0af0aca45d5db4e083b3d8fb5cea05748747dd95dfbe9c580658'
 SLANG_URL = f'https://github.com/shader-slang/slang/releases/download/v{SLANG_VERSION}/slang-{SLANG_VERSION}-windows-x86_64.zip'

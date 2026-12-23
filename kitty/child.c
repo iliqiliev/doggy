@@ -52,7 +52,8 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     PyObject *argv_p, *env_p;
     unsigned int cols, rows;
     unsigned long long stdin_handle = 0, extra_handle = 0;
-    if (!PyArg_ParseTuple(args, "zzO!O!II|KK", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows, &stdin_handle, &extra_handle)) return NULL;
+    if (!PyArg_ParseTuple(args, "zzO!O!II|KK", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows, &stdin_handle, &extra_handle))
+        return NULL;
     const char **argv = string_list(argv_p);
     if (!argv) return NULL;
     const char **env = string_list(env_p);
@@ -238,35 +239,57 @@ win32_handle_owned_by_current_user_py(PyObject *self UNUSED, PyObject *handle) {
 }
 
 static PyMethodDef module_methods[] = {
-    {"win32_process_info", (PyCFunction)win32_process_info_py, METH_O,
+    {"win32_process_info",
+     (PyCFunction)win32_process_info_py,
+     METH_O,
      "win32_process_info(pid) -> (path of the executable, current directory, command line as a list)\n\n"
      "Any of them is None when it cannot be read."},
-    {"win32_unix_send", (PyCFunction)win32_unix_send_py, METH_VARARGS,
+    {"win32_unix_send",
+     (PyCFunction)win32_unix_send_py,
+     METH_VARARGS,
      "win32_unix_send(path, data) -> None\n\nSend data to the AF_UNIX socket at path, which Python on Windows cannot do."},
-    {"win32_unix_listen", (PyCFunction)win32_unix_listen_py, METH_VARARGS,
+    {"win32_unix_listen",
+     (PyCFunction)win32_unix_listen_py,
+     METH_VARARGS,
      "win32_unix_listen(path) -> fd\n\nListen on a new AF_UNIX socket at path, which Python on Windows cannot do."},
-    {"win32_handle_owned_by_current_user", (PyCFunction)win32_handle_owned_by_current_user_py, METH_O,
+    {"win32_handle_owned_by_current_user",
+     (PyCFunction)win32_handle_owned_by_current_user_py,
+     METH_O,
      "win32_handle_owned_by_current_user(handle) -> bool\n\n"
      "Whether the kernel object of the handle, which needs READ_CONTROL access, is owned by the user of this process."},
-    {"win32_descendants", (PyCFunction)win32_descendants_py, METH_O,
+    {"win32_descendants",
+     (PyCFunction)win32_descendants_py,
+     METH_O,
      "win32_descendants(pid) -> [(pid, name of the executable), ...]\n\n"
      "The processes started by the process with this pid and by those they started, parents before children."},
-    {"win32_memory_of_process", (PyCFunction)win32_memory_of_process_py, METH_O,
-     "win32_memory_of_process(pid) -> bytes of memory private to the process"},
-    {"win32_reap_child", (PyCFunction)win32_reap_child_py, METH_NOARGS,
+    {"win32_memory_of_process", (PyCFunction)win32_memory_of_process_py, METH_O, "win32_memory_of_process(pid) -> bytes of memory private to the process"},
+    {"win32_reap_child",
+     (PyCFunction)win32_reap_child_py,
+     METH_NOARGS,
      "win32_reap_child() -> (pid, wait_status)\n\n"
      "As os.waitpid(-1, os.WNOHANG) for the children started by spawn_in_conpty(), only after the ChildMonitor has stopped,\n"
      "as it reaps them while it runs."},
-    {"win32_pty_read", (PyCFunction)win32_pty_read_py, METH_VARARGS,
+    {"win32_pty_read",
+     (PyCFunction)win32_pty_read_py,
+     METH_VARARGS,
      "win32_pty_read(pty_fd) -> bytes\n\nRead the output of the ConPTY of a child started by spawn_in_conpty(), when it is not run by a ChildMonitor.\n"
      "Returns None when there is none yet, and an empty bytes object when the ConPTY was closed."},
-    {"win32_pty_write", (PyCFunction)win32_pty_write_py, METH_VARARGS,
-     "win32_pty_write(pty_fd, data) -> number of bytes written\n\nWrite to the ConPTY of a child started by spawn_in_conpty(), when it is not run by a ChildMonitor."},
-    {"win32_pty_resize", (PyCFunction)win32_pty_resize_py, METH_VARARGS,
+    {"win32_pty_write",
+     (PyCFunction)win32_pty_write_py,
+     METH_VARARGS,
+     "win32_pty_write(pty_fd, data) -> number of bytes written\n\nWrite to the ConPTY of a child started by spawn_in_conpty(), when it is not run by a "
+     "ChildMonitor."},
+    {"win32_pty_resize",
+     (PyCFunction)win32_pty_resize_py,
+     METH_VARARGS,
      "win32_pty_resize(pty_fd, cols, rows) -> None\n\nResize the ConPTY of a child started by spawn_in_conpty()."},
-    {"win32_pty_close", (PyCFunction)win32_pty_close_py, METH_VARARGS,
+    {"win32_pty_close",
+     (PyCFunction)win32_pty_close_py,
+     METH_VARARGS,
      "win32_pty_close(pty_fd) -> None\n\nClose the ConPTY of a child started by spawn_in_conpty(), when it is not run by a ChildMonitor."},
-    {"spawn_in_conpty", (PyCFunction)spawn_in_conpty, METH_VARARGS,
+    {"spawn_in_conpty",
+     (PyCFunction)spawn_in_conpty,
+     METH_VARARGS,
      "spawn_in_conpty(exe, cwd, argv, env, cols, rows, stdin_handle=0, extra_handle=0) -> (pid, pty_fd)\n\n"
      "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor.\n"
      "stdin_handle, an inheritable handle, is the standard input of the child when not 0.\n"

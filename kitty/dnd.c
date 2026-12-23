@@ -883,8 +883,7 @@ get_nth_file_url(const char *uri_list, size_t uri_list_sz, int n, char **path_ou
     }
 #ifdef _WIN32
     // file:///C:/x is C:/x, a path without a drive is on the current drive
-    if (((path[1] | 0x20) >= 'a' && (path[1] | 0x20) <= 'z') && path[2] == ':' && (path[3] == '/' || path[3] == 0))
-        memmove(path, path + 1, strlen(path));
+    if (((path[1] | 0x20) >= 'a' && (path[1] | 0x20) <= 'z') && path[2] == ':' && (path[3] == '/' || path[3] == 0)) memmove(path, path + 1, strlen(path));
 #endif
     *path_out = strdup(path);
     if (!*path_out) {

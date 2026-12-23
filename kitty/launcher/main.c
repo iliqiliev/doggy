@@ -262,7 +262,8 @@ read_exe_path(char *exe, size_t buf_sz) {
         return false;
     }
     // The paths of the C runtime use the separators in the path given to them, so use / as in POSIX code
-    for (char *p = exe; *p; p++) if (*p == '\\') *p = '/';
+    for (char *p = exe; *p; p++)
+        if (*p == '\\') *p = '/';
     return true;
 }
 #elif defined(__FreeBSD__)
@@ -357,8 +358,8 @@ reopen_to_null(const char *mode, FILE *stream) {
 // or errors, unless the output is redirected.
 static void
 attach_to_parent_console(void) {
-    const bool redirected = GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_UNKNOWN ||
-                            GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN;
+    const bool redirected =
+        GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_UNKNOWN || GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN;
     if (redirected || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
     // Input stays with the shell that started kitty
     if (_fileno(stdout) < 0 || !is_valid_fd(_fileno(stdout))) freopen("CONOUT$", "w", stdout);
@@ -416,10 +417,14 @@ run_kitten_and_exit(const char *exe, int argc, char *argv[]) {
     size_t len = 0, cap = 0;
     for (int i = 0; i < argc; i++) append_quoted_arg(&cmdline, &len, &cap, argv[i]);
     STARTUPINFOA si = {
-        .cb = sizeof(si), .dwFlags = STARTF_USESTDHANDLES, .hStdInput = inheritable_std_handle(STD_INPUT_HANDLE),
-        .hStdOutput = inheritable_std_handle(STD_OUTPUT_HANDLE), .hStdError = inheritable_std_handle(STD_ERROR_HANDLE)};
+        .cb = sizeof(si),
+        .dwFlags = STARTF_USESTDHANDLES,
+        .hStdInput = inheritable_std_handle(STD_INPUT_HANDLE),
+        .hStdOutput = inheritable_std_handle(STD_OUTPUT_HANDLE),
+        .hStdError = inheritable_std_handle(STD_ERROR_HANDLE)};
     PROCESS_INFORMATION pi = {0};
-    fflush(stdout); fflush(stderr);
+    fflush(stdout);
+    fflush(stderr);
     if (!CreateProcessA(exe, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
         fprintf(stderr, "Failed to execute kitten (%s) with error: %lu\n", exe, GetLastError());
         exit(1);
@@ -549,8 +554,7 @@ append_quoted_arg(char **ans, size_t *len, size_t *cap, const char *arg) {
 static HANDLE
 inheritable_file(const char *path, DWORD access, DWORD disposition) {
     SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .bInheritHandle = TRUE};
-    HANDLE ans =
-        CreateFileA(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE ans = CreateFileA(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
     if (ans == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "Failed to open %s for --detach with error: %lu\n", path, GetLastError());
         exit(1);
@@ -651,7 +655,9 @@ handle_fast_commandline(CLISpec *cli_spec, const char *instance_group_prefix, in
         } else {
 #ifdef _WIN32
             detach_on_windows(
-                full_argc, full_argv, detached_log,
+                full_argc,
+                full_argv,
+                detached_log,
                 opts.session && ((opts.session[0] == '-' && opts.session[1] == 0) || strcmp(opts.session, "/dev/stdin") == 0));
 #else
             int fds[2] = {0};

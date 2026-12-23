@@ -196,8 +196,14 @@ static HANDLE
 open_link(const char *path) {
     WCHAR *wpath = utf8_to_wide(path);
     if (!wpath) return INVALID_HANDLE_VALUE;
-    HANDLE h = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    HANDLE h = CreateFileW(
+        wpath,
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+        NULL);
     if (h == INVALID_HANDLE_VALUE) set_errno_from_last_error();
     free(wpath);
     return h;
@@ -220,8 +226,7 @@ typedef struct {
 } ReparseData;
 
 // The target of the link of h in UTF-8 with / as the separator, or -1 with errno set
-static ssize_t
-link_target_into(HANDLE h, char *buf, size_t sz, char *data, char *utf8);
+static ssize_t link_target_into(HANDLE h, char *buf, size_t sz, char *data, char *utf8);
 
 static ssize_t
 link_target(HANDLE h, char *buf, size_t sz) {

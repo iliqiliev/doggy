@@ -90,8 +90,15 @@ int win32_pipe_close(int fd);
 // NULL, is another inheritable handle for the child, such as the socket for
 // remote control. These are the only handles the child inherits.
 pid_t win32_spawn(
-    const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, void *stdin_handle,
-    void *extra_handle, int *pty_fd);
+    const char *exe,
+    const char *const *argv,
+    const char *cwd,
+    const char *const *env,
+    unsigned cols,
+    unsigned rows,
+    void *stdin_handle,
+    void *extra_handle,
+    int *pty_fd);
 typedef struct {
     unsigned long pid;
     wchar_t name[260]; // of the executable

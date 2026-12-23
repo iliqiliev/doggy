@@ -520,7 +520,7 @@ inject_peer(PyObject *s, PyObject *a) {
         return NULL;
     }
 #ifdef _WIN32
-#define close_peer_fd() win32_socket_close(fd)  // a socket, see Boss.add_fd_based_remote_control()
+#define close_peer_fd() win32_socket_close(fd) // a socket, see Boss.add_fd_based_remote_control()
 #else
 #define close_peer_fd() safe_close(fd, __FILE__, __LINE__)
 #endif
@@ -2542,13 +2542,13 @@ reap_children(ChildMonitor *self, bool enable_close_on_child_death) {
     while ((pid = win32_reap_child(&status)) > 0) {
         children_mutex(lock);
         // It can have exited before it was added to the children
-#define HANGUP(queue, count)                       \
-    for (size_t i = 0; i < count; i++) {           \
-        if (queue[i].pid == pid) {                 \
-            queue[i].exit_status = status;         \
-            queue[i].child_died = true;            \
-            win32_pty_hangup(queue[i].fd);         \
-        }                                          \
+#define HANGUP(queue, count)               \
+    for (size_t i = 0; i < count; i++) {   \
+        if (queue[i].pid == pid) {         \
+            queue[i].exit_status = status; \
+            queue[i].child_died = true;    \
+            win32_pty_hangup(queue[i].fd); \
+        }                                  \
     }
         HANGUP(children, self->count);
         HANGUP(add_queue, add_queue_count);
@@ -2889,10 +2889,10 @@ start_talk_thread(ChildMonitor *self) {
 
 typedef struct pollfd PollFD;
 #define PEER_LIMIT 256
-#define nuke_socket(s)                     \
-    {                                      \
-        shutdown(s, SHUT_RDWR);            \
-        close_socket(s);                   \
+#define nuke_socket(s)          \
+    {                           \
+        shutdown(s, SHUT_RDWR); \
+        close_socket(s);        \
     }
 
 static id_type

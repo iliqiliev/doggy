@@ -58,8 +58,7 @@ void
 _glfwInputErrorWin32(int error, const char *description) {
     const DWORD code = GetLastError();
     WCHAR buffer[512] = L"";
-    FormatMessageW(
-        FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK, NULL, code, 0, buffer, arraysz(buffer), NULL);
+    FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK, NULL, code, 0, buffer, arraysz(buffer), NULL);
     char *message = _glfwUTF8FromWide(buffer, -1);
     _glfwInputError(error, "%s: [%lu] %s", description, code, message ? message : "");
     free(message);
@@ -79,13 +78,7 @@ static GLFWColorScheme
 query_color_scheme(void) {
     DWORD light = 1, sz = sizeof(light);
     const LSTATUS ret = RegGetValueW(
-        HKEY_CURRENT_USER,
-        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme",
-        RRF_RT_REG_DWORD,
-        NULL,
-        &light,
-        &sz);
+        HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &sz);
     if (ret != ERROR_SUCCESS) return GLFW_COLOR_SCHEME_NO_PREFERENCE;
     return light ? GLFW_COLOR_SCHEME_LIGHT : GLFW_COLOR_SCHEME_DARK;
 }
@@ -163,8 +156,7 @@ release_stuck_modifiers(void) {
     static const struct {
         int vk;
         uint32_t key;
-    } keys[] = {
-        {VK_LSHIFT, GLFW_FKEY_LEFT_SHIFT}, {VK_RSHIFT, GLFW_FKEY_RIGHT_SHIFT}, {VK_LWIN, GLFW_FKEY_LEFT_SUPER}, {VK_RWIN, GLFW_FKEY_RIGHT_SUPER}};
+    } keys[] = {{VK_LSHIFT, GLFW_FKEY_LEFT_SHIFT}, {VK_RSHIFT, GLFW_FKEY_RIGHT_SHIFT}, {VK_LWIN, GLFW_FKEY_LEFT_SUPER}, {VK_RWIN, GLFW_FKEY_RIGHT_SUPER}};
     _GLFWwindow *window = _glfwFocusedWindow();
     if (!window) return;
     for (size_t k = 0; k < arraysz(keys); k++) {
@@ -297,8 +289,8 @@ _glfwPlatformInit(bool *supports_window_occlusion) {
         return false;
     }
     // Not a message only window as those do not get broadcasts such as WM_SETTINGCHANGE
-    _glfw.win32.helper_window = CreateWindowExW(
-        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"kitty helper", WS_POPUP, 0, 0, 1, 1, NULL, NULL, _glfw.win32.instance, NULL);
+    _glfw.win32.helper_window =
+        CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName, L"kitty helper", WS_POPUP, 0, 0, 1, 1, NULL, NULL, _glfw.win32.instance, NULL);
     if (!_glfw.win32.helper_window) {
         _glfwInputErrorWin32(GLFW_PLATFORM_ERROR, "Win32: Failed to create the helper window");
         return false;

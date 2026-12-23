@@ -703,7 +703,7 @@ uri_list_has_files(void) {
 static size_t
 offered_formats(FORMATETC *ans, size_t capacity) {
     size_t n = 0;
-#define add(cf)                                                                                                   \
+#define add(cf) \
     if (n < capacity && (cf)) ans[n++] = (FORMATETC){.cfFormat = (cf), .dwAspect = DVASPECT_CONTENT, .lindex = -1, .tymed = TYMED_HGLOBAL};
     if (uri_list_has_files()) add(CF_HDROP);
     if (text_item()) add(CF_UNICODETEXT);
@@ -955,9 +955,9 @@ static void
 set_drag_image(DataObject *obj) {
     const Thumbnail *img = &source.thumbnail;
     if (!img->pixels || img->width <= 0 || img->height <= 0) return;
-    BITMAPINFO bi = {.bmiHeader = {
-        .biSize = sizeof(BITMAPINFOHEADER), .biWidth = img->width, .biHeight = -img->height, .biPlanes = 1, .biBitCount = 32,
-        .biCompression = BI_RGB}};
+    BITMAPINFO bi = {
+        .bmiHeader = {
+            .biSize = sizeof(BITMAPINFOHEADER), .biWidth = img->width, .biHeight = -img->height, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB}};
     void *bits = NULL;
     HDC dc = GetDC(NULL);
     HBITMAP bitmap = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);

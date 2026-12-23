@@ -293,7 +293,8 @@ class Atexit:
             # Windows would give the console program a console window of its own
             flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
             w = self.worker = subprocess.Popen(
-                [kitten_exe(), '__atexit__'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, close_fds=True, creationflags=flags)
+                [kitten_exe(), '__atexit__'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, close_fds=True, creationflags=flags
+            )
             assert w.stdin is not None
             os.set_inheritable(w.stdin.fileno(), False)
         assert w.stdin is not None
@@ -344,7 +345,7 @@ def listen_on(spec: str, robust_atexit: Atexit) -> tuple[int, str]:
         # Python on Windows has no AF_UNIX sockets, which Windows has
         from .fast_data_types import win32_unix_listen
 
-        socket_path = spec[len('unix:'):]
+        socket_path = spec[len('unix:') :]
         if socket_path.startswith('@'):
             raise ValueError('Abstract UNIX sockets are not supported on Windows, use a path')
         fd = win32_unix_listen(socket_path)
@@ -1900,12 +1901,7 @@ class Boss:
             run_update_check(get_options().update_check_interval * 60 * 60)
             self.update_check_started = True
         self.monitor_desktop_session_if_needed()
-        if (
-            opts.auto_reload_config >= 0
-            and not hasattr(self, 'config_reload_watcher_process')
-            and opts.all_config_paths
-            and kitten_available()
-        ):
+        if opts.auto_reload_config >= 0 and not hasattr(self, 'config_reload_watcher_process') and opts.all_config_paths and kitten_available():
             self.config_reload_watcher_process = subprocess.Popen(
                 [kitten_exe(), '__watch_conf__', str(os.getpid()), str(int(opts.auto_reload_config * 1000))] + list(opts.all_config_paths),
                 stdin=subprocess.PIPE,
@@ -4028,12 +4024,20 @@ class Boss:
                         # only the standard ones are inherited
                         si = subprocess.STARTUPINFO(lpAttributeList={'handle_list': [remote.fileno()]}) if allow_remote_control else None
                         p = subprocess.Popen(
-                            cmd, env=env, cwd=cwd, stdin=stdin, stdout=stdout, stderr=stderr, startupinfo=si,
+                            cmd,
+                            env=env,
+                            cwd=cwd,
+                            stdin=stdin,
+                            stdout=stdout,
+                            stderr=stderr,
+                            startupinfo=si,
                             # without a console window of its own for console programs
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                        )
                     else:
                         p = subprocess.Popen(
-                            cmd, env=env, cwd=cwd, preexec_fn=clear_handled_signals, pass_fds=pass_fds, stdin=stdin, stdout=stdout, stderr=stderr)
+                            cmd, env=env, cwd=cwd, preexec_fn=clear_handled_signals, pass_fds=pass_fds, stdin=stdin, stdout=stdout, stderr=stderr
+                        )
                     if notify_on_death:
                         self.background_process_death_notify_map[p.pid] = notify_on_death
                         monitor_pid(p.pid)

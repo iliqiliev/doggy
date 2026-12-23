@@ -216,7 +216,8 @@ functional_key(UINT vk, UINT scancode, bool extended) {
         case VK_ESCAPE: return GLFW_FKEY_ESCAPE;
         case VK_TAB: return GLFW_FKEY_TAB;
         case VK_BACK: return GLFW_FKEY_BACKSPACE;
-        case VK_RETURN: return extended ? GLFW_FKEY_KP_ENTER : GLFW_FKEY_ENTER;
+        case VK_RETURN:
+            return extended ? GLFW_FKEY_KP_ENTER : GLFW_FKEY_ENTER;
 // The keypad keys when num lock is off
 #define N(vk, name) \
     case vk: return extended ? GLFW_FKEY_##name : GLFW_FKEY_KP_##name;
@@ -556,10 +557,8 @@ on_get_min_max_info(const _GLFWwindow *window, MINMAXINFO *mmi) {
     if (window->win32.fullscreen.active) return;
     const RECT f = frame_rect(window, window_dpi(window));
     const int fw = f.right - f.left, fh = f.bottom - f.top;
-    if (window->minwidth != GLFW_DONT_CARE && window->minheight != GLFW_DONT_CARE)
-        mmi->ptMinTrackSize = (POINT){window->minwidth + fw, window->minheight + fh};
-    if (window->maxwidth != GLFW_DONT_CARE && window->maxheight != GLFW_DONT_CARE)
-        mmi->ptMaxTrackSize = (POINT){window->maxwidth + fw, window->maxheight + fh};
+    if (window->minwidth != GLFW_DONT_CARE && window->minheight != GLFW_DONT_CARE) mmi->ptMinTrackSize = (POINT){window->minwidth + fw, window->minheight + fh};
+    if (window->maxwidth != GLFW_DONT_CARE && window->maxheight != GLFW_DONT_CARE) mmi->ptMaxTrackSize = (POINT){window->maxwidth + fw, window->maxheight + fh};
     if (!window->decorated) {
         // Otherwise maximized windows without decorations cover the taskbar
         MONITORINFO mi = {.cbSize = sizeof(mi)};
@@ -824,8 +823,7 @@ _glfwPlatformSetWindowSize(_GLFWwindow *window, int width, int height) {
 }
 
 void
-_glfwPlatformSetWindowSizeLimits(
-    _GLFWwindow *window, int minwidth UNUSED, int minheight UNUSED, int maxwidth UNUSED, int maxheight UNUSED) {
+_glfwPlatformSetWindowSizeLimits(_GLFWwindow *window, int minwidth UNUSED, int minheight UNUSED, int maxwidth UNUSED, int maxheight UNUSED) {
     // Moving the window to its current position and size applies the limits, see on_get_min_max_info()
     RECT r;
     GetWindowRect(window->win32.handle, &r);
@@ -1021,8 +1019,7 @@ _glfwPlatformIsFullscreen(_GLFWwindow *window, unsigned int flags UNUSED) {
 }
 
 void
-_glfwPlatformSetWindowMonitor(
-    _GLFWwindow *window, _GLFWmonitor *monitor, int xpos, int ypos, int width, int height, int refreshRate UNUSED) {
+_glfwPlatformSetWindowMonitor(_GLFWwindow *window, _GLFWmonitor *monitor, int xpos, int ypos, int width, int height, int refreshRate UNUSED) {
     // The video mode is never changed
     _glfwInputWindowMonitor(window, monitor);
     set_fullscreen(window, monitor != NULL, monitor);

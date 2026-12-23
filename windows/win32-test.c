@@ -13,9 +13,9 @@
 #include <windows.h>
 
 static int failures;
-#define check(x)                                                  \
-    if (!(x)) {                                                   \
-        failures++;                                               \
+#define check(x)                                                        \
+    if (!(x)) {                                                         \
+        failures++;                                                     \
         fprintf(stderr, "Check failed at line %d: %s\n", __LINE__, #x); \
     }
 
@@ -131,7 +131,7 @@ test_loops(void) {
         written += w;
     }
     check(written > 0 && written < 100 * (LONG64)sizeof(block)); // it filled up
-    check(win32_poll(fds, 3, 10 * 1000000LL) == 0);               // not writable
+    check(win32_poll(fds, 3, 10 * 1000000LL) == 0);              // not writable
     th = CreateThread(NULL, 0, child_reads, NULL, 0, NULL);
     const LONG64 target = 64 * 1024 * 1024;
     const double start = now(), end = start + 10;
@@ -266,7 +266,7 @@ test_conpty(void) {
     }
     int code = 0;
     const pid_t reaped = wait_for_exit(fds, signal_fd, &code, 10);
-    check(reaped == pid && code == 7 << 8);  // a POSIX wait status
+    check(reaped == pid && code == 7 << 8); // a POSIX wait status
     printf("ConPTY: the exit of the child was reported after %.0f ms\n", (now() - start) * 1000);
     check(win32_reap_child(&code) == 0);
     // The output ends only once ConPTY is closed
@@ -284,7 +284,8 @@ test_conpty(void) {
     char self_path[MAX_PATH * 3];
     GetModuleFileNameW(NULL, path, MAX_PATH);
     WideCharToMultiByte(CP_UTF8, 0, path, -1, self_path, sizeof(self_path), NULL, NULL);
-    const char *args[] = {NULL, "--print-args", "plain", "with space", "", "quote\"inside", "trailing\\", "\\\\server\\share\\", "back\\\"slash", "Здравей", NULL};
+    const char *args[] = {
+        NULL, "--print-args", "plain", "with space", "", "quote\"inside", "trailing\\", "\\\\server\\share\\", "back\\\"slash", "Здравей", NULL};
     out.len = 0;
     eof = false;
     args[0] = "not used to find the program"; // exe is

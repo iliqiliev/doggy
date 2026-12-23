@@ -86,7 +86,8 @@ static const PIXELFORMATDESCRIPTOR legacy_format = {
 static HWND
 create_helper_window(void) {
     // The pixel format of a window can be set only once, so a new window is needed for every attempt
-    return CreateWindowExW(0, L"STATIC", L"kitty OpenGL helper", WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    return CreateWindowExW(
+        0, L"STATIC", L"kitty OpenGL helper", WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 1, 1, NULL, NULL, GetModuleHandleW(NULL), NULL);
 }
 
 static void
@@ -144,10 +145,10 @@ choose_pixel_format(HDC dc) {
     // Tried in order, without sRGB and then without requiring a hardware renderer
     for (int attempt = 0; attempt < 3; attempt++) {
         int attribs[32], n = 0;
-#define A(name, val)           \
-    {                          \
-        attribs[n++] = name;   \
-        attribs[n++] = val;    \
+#define A(name, val)         \
+    {                        \
+        attribs[n++] = name; \
+        attribs[n++] = val;  \
     }
         A(WGL_DRAW_TO_WINDOW_ARB, TRUE);
         A(WGL_SUPPORT_OPENGL_ARB, TRUE);
@@ -235,8 +236,7 @@ load_opengl32(bool *is_mesa) {
     static WCHAR path[MAX_PATH + 32];
     HMODULE self = NULL;
     DWORD n = 0;
-    if (GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)load_opengl32, &self))
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)load_opengl32, &self))
         n = GetModuleFileNameW(self, path, MAX_PATH);
     if (!n || n >= MAX_PATH) {
         win_error("Failed to find the location of the OpenGL driver");
@@ -261,15 +261,15 @@ initialize(void) {
     bool is_mesa;
     if (!(wgl.opengl32 = load_opengl32(&is_mesa))) return false;
     HMODULE gdi32 = GetModuleHandleW(L"gdi32.dll");
-#define L(name, module, prefix)                                                        \
-    {                                                                                  \
-        FARPROC p = GetProcAddress(module, prefix #name);                              \
-        if (!p) {                                                                      \
-            win_error("Failed to load the function " prefix #name);                     \
-            terminate();                                                               \
-            return false;                                                              \
-        }                                                                              \
-        memcpy(&wgl.name, &p, sizeof(p));                                              \
+#define L(name, module, prefix)                                     \
+    {                                                               \
+        FARPROC p = GetProcAddress(module, prefix #name);           \
+        if (!p) {                                                   \
+            win_error("Failed to load the function " prefix #name); \
+            terminate();                                            \
+            return false;                                           \
+        }                                                           \
+        memcpy(&wgl.name, &p, sizeof(p));                           \
     }
     L(CreateContext, wgl.opengl32, "wgl");
     L(DeleteContext, wgl.opengl32, "wgl");

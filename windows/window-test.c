@@ -96,7 +96,7 @@ request_render(TestWindow *w) {
     }
 }
 
-#define WINDOW                         \
+#define WINDOW                          \
     TestWindow *w = window_for(handle); \
     if (!w) return;
 
@@ -129,7 +129,8 @@ create_pipeline(void) {
         {.stage = GPU_SHADER_VERTEX, .language = GPU_SHADER_LANGUAGE_GLSL, .code = vertex_shader, .entry_point = "main"},
         {.stage = GPU_SHADER_FRAGMENT, .language = GPU_SHADER_LANGUAGE_GLSL, .code = fragment_shader, .entry_point = "main"},
     };
-#define F(field, n) {.name = #field, .offset = offsetof(Params, field), .scalar = GPU_PARAM_FLOAT, .components = n, .count = 1, .stride = 4 * n}
+#define F(field, n) \
+    { .name = #field, .offset = offsetof(Params, field), .scalar = GPU_PARAM_FLOAT, .components = n, .count = 1, .stride = 4 * n }
     const GPUParamField fields[] = {F(size, 2), F(mouse, 2), F(hue, 1), F(blink, 1)};
 #undef F
     const GPUParamBlock block = {.slot = -1, .size = sizeof(Params), .fields = fields, .num_fields = arraysz(fields)};
@@ -381,8 +382,7 @@ on_blink(unsigned long long id UNUSED, void *data UNUSED) {
 
 static void
 load_driver(void) {
-    const GPUDriverInitParams params = {
-        .debug_rendering = true, .log_error = log_error, .debug_print = log_debug, .fatal = fatal, .renderer = renderer};
+    const GPUDriverInitParams params = {.debug_rendering = true, .log_error = log_error, .debug_print = log_debug, .fatal = fatal, .renderer = renderer};
     char err[1024] = "";
     if (!kitty_gpu_driver_load(KITTY_GPU_API_VERSION, &params, &gpu, &driver, err, sizeof(err))) fatal(err);
     const GPUNativeWindow display = {.platform = GPU_PLATFORM_WIN32};
@@ -428,7 +428,12 @@ open_window(void) {
         if (!gpu.initialize(driver)) return fail_first_window(&w, "initialize the GPU");
         GPUCapabilities caps;
         gpu.get_capabilities(driver, &caps);
-        logmsg("OpenGL: %s, software: %d, srgb: %d, max texture size: %u", gpu.version_string(driver), caps.is_software, caps.supports_srgb_output, caps.max_texture_size);
+        logmsg(
+            "OpenGL: %s, software: %d, srgb: %d, max texture size: %u",
+            gpu.version_string(driver),
+            caps.is_software,
+            caps.supports_srgb_output,
+            caps.max_texture_size);
         // Set by the driver for software rendering, it must not be passed on to programs run by kitty
         logmsg("GALLIUM_DRIVER after initialization: %s", getenv("GALLIUM_DRIVER") ? getenv("GALLIUM_DRIVER") : "(not set)");
         create_pipeline();

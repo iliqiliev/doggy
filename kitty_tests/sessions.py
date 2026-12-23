@@ -33,6 +33,7 @@ def native_path(path: str, base: str = '') -> str:
         return os.path.join(base, path) if base else os.path.abspath(path)
     return path
 
+
 class TestSessions(BaseTest):
     def test_session_size_overrides_remembered_size(self) -> None:
         opts = self.set_options({'remember_window_size': True})

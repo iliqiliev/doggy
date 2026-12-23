@@ -948,8 +948,7 @@ class WindowsIntegration(DesktopIntegration):
         desktop_notification_id = next(self.id_counter)
         assert nc.urgency is not None
         try:
-            win32_show_notification(
-                desktop_notification_id, nc.title, nc.body, nc.sound_name == 'silent', nc.urgency is Urgency.Low)
+            win32_show_notification(desktop_notification_id, nc.title, nc.body, nc.sound_name == 'silent', nc.urgency is Urgency.Low)
         except OSError as err:
             log_error(str(err))
         else:
@@ -1027,9 +1026,7 @@ class NotificationManager:
         global debug_desktop_integration
         debug_desktop_integration = debug
         if desktop_integration is None:
-            self.desktop_integration = (
-                MacOSIntegration(self) if is_macos else WindowsIntegration(self) if is_windows else FreeDesktopIntegration(self)
-            )
+            self.desktop_integration = MacOSIntegration(self) if is_macos else WindowsIntegration(self) if is_windows else FreeDesktopIntegration(self)
         else:
             self.desktop_integration = desktop_integration
         self.channel = channel

@@ -242,7 +242,8 @@ class WindowsSharedMemory(SharedMemory):
             for i in range(30):
                 q = make_filename(prefix)
                 h = _winapi.CreateFileMapping(
-                    _winapi.INVALID_HANDLE_VALUE, _winapi.NULL, _winapi.PAGE_READWRITE, (size >> 32) & 0xFFFFFFFF, size & 0xFFFFFFFF, q)
+                    _winapi.INVALID_HANDLE_VALUE, _winapi.NULL, _winapi.PAGE_READWRITE, (size >> 32) & 0xFFFFFFFF, size & 0xFFFFFFFF, q
+                )
                 if _winapi.GetLastError() == _winapi.ERROR_ALREADY_EXISTS:
                     _winapi.CloseHandle(h)
                     continue

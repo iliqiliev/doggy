@@ -64,8 +64,14 @@ int
 temporary_file() {
     wchar_t dir[MAX_PATH + 1], path[MAX_PATH + 1];
     if (!GetTempPathW(MAX_PATH + 1, dir) || !GetTempFileNameW(dir, L"ksc", 0, path)) return -1;
-    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           TRUNCATE_EXISTING, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    HANDLE h = CreateFileW(
+        path,
+        GENERIC_READ | GENERIC_WRITE | DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        TRUNCATE_EXISTING,
+        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+        nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         DeleteFileW(path);
         return -1;

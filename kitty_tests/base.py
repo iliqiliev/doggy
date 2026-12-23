@@ -1344,8 +1344,7 @@ class PTY:
         if stdin_fd is not None:
             stdin_handle = msvcrt.get_osfhandle(stdin_fd)
             os.set_handle_inheritable(stdin_handle, True)
-        return spawn_in_conpty(
-            None, cwd or os.getcwd(), tuple(argv), tuple(f'{k}={v}' for k, v in env.items()), columns, rows, stdin_handle)
+        return spawn_in_conpty(None, cwd or os.getcwd(), tuple(argv), tuple(f'{k}={v}' for k, v in env.items()), columns, rows, stdin_handle)
 
     def reset_termios_state(self):
         if s := getattr(self, 'initial_termios_state', None):

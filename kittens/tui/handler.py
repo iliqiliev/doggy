@@ -145,7 +145,6 @@ class KittenUI:
             if r > -1:
                 os.close(r)
 
-
     def remote_control_on_windows(self, prefix: list[str], cmd: str | Sequence[str], **kw: Any) -> Any:
         # Only handles can be inherited, the socket and the standard ones, so
         # the password is passed in the environment of kitten
@@ -173,6 +172,7 @@ class KittenUI:
         finally:
             if self.rc_fd > -1:
                 self.set_rc_fd_inheritable(False)
+
 
 def kitten_ui(
     allow_remote_control: bool = KittenUI.allow_remote_control,

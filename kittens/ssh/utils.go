@@ -263,7 +263,8 @@ var GetSSHVersion = sync.OnceValue(func() SSHVersion {
 	if err != nil {
 		return SSHVersion{}
 	}
-	m := regexp.MustCompile(`OpenSSH_(\d+).(\d+)`).FindSubmatch(b)
+	// OpenSSH_9.6p1 or on Windows OpenSSH_for_Windows_9.5p1
+	m := regexp.MustCompile(`OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)`).FindSubmatch(b)
 	if len(m) == 3 {
 		maj, _ := strconv.Atoi(utils.UnsafeBytesToString(m[1]))
 		min, _ := strconv.Atoi(utils.UnsafeBytesToString(m[2]))

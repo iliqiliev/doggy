@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -765,6 +766,11 @@ func run_ssh(ssh_args, server_args, found_extra_args []string, ssh_config_channe
 	}
 	master_is_alive, master_checked := false, false
 	var control_master_args []string
+	if runtime.GOOS == "windows" {
+		// The OpenSSH of Windows has no ControlMaster, it fails to use the
+		// sockets for them
+		host_opts.Share_connections = false
+	}
 	if host_opts.Share_connections {
 		pid, _ := kitty_window()
 		kpid, err := strconv.Atoi(pid)
@@ -781,6 +787,12 @@ func run_ssh(ssh_args, server_args, found_extra_args []string, ssh_config_channe
 	need_to_request_data := true
 	if use_kitty_askpass {
 		need_to_request_data = set_askpass(hostname_for_match, uname, overrides)
+	}
+	if runtime.GOOS == "windows" {
+		// The ssh of Windows does not give the remote pty the modes of the
+		// terminal, whose echo is off, so data sent before the bootstrap
+		// script turns echo off would be echoed. Have the script request it.
+		need_to_request_data = true
 	}
 	master_is_functional := func() bool {
 		if master_checked {

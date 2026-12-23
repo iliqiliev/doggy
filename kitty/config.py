@@ -296,12 +296,18 @@ def write_private_file_atomically(dest: str, data: bytes) -> None:
         try:
             os.chmod(tf.name, stat.S_IRUSR | stat.S_IWUSR)
             tf.write(data)
-            tf.flush()
-            os.replace(tf.name, dest)
         except BaseException:
+            tf.close()
             with suppress(FileNotFoundError):
                 os.unlink(tf.name)
             raise
+    # Windows cannot replace a file with one that is still open
+    try:
+        os.replace(tf.name, dest)
+    except BaseException:
+        with suppress(FileNotFoundError):
+            os.unlink(tf.name)
+        raise
 
 
 def store_effective_config() -> tuple[str, str]:

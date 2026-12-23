@@ -104,9 +104,11 @@ def guess_type_from_stdlib(path: str) -> str | None:
 
     initialize_mime_database()
     try:
-        return stdlib_guess_type(path)[0]
+        mt = stdlib_guess_type(path)[0]
     except Exception:
         return None
+    # MIME types are not case sensitive, and the Windows registry has some in upper case
+    return mt.lower() if mt else None
 
 
 def guess_type(path: str, allow_filesystem_access: bool = False) -> str | None:

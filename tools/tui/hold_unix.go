@@ -57,3 +57,8 @@ func read_process_exit_token(val string) (string, error) {
 	}
 	return token, nil
 }
+
+// stdin_for_shell is the standard input, as the shell gets it on POSIX systems
+func stdin_for_shell() *os.File {
+	return os.Stdin
+}

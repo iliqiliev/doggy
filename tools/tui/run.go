@@ -196,6 +196,7 @@ func RunShell(shell_cmd []string, shell_integration_env_var_val, cwd string) (er
 	if cwd != "" {
 		_ = os.Chdir(cwd)
 	}
+	os.Stdin = stdin_for_shell()
 	return utils.Exec(utils.FindExe(exe), shell_cmd, env)
 }
 

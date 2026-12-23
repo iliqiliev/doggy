@@ -92,6 +92,7 @@ typedef struct _GLFWlibraryWin32 {
     // Left Ctrl is only reported as pressed by Windows because AltGr is
     bool altgr_down;
     bool setting_clipboard;
+    bool ole_initialized;
     GLFWColorScheme color_scheme;
     _GLFWwindow *disabledCursorWindow;
     double restoreCursorPosX, restoreCursorPosY;
@@ -116,6 +117,10 @@ void _glfwModalLoopWin32(bool started);
 void _glfwPollMonitorsWin32(void);
 void _glfwUpdateTitlebarThemeWin32(_GLFWwindow *window);
 monotonic_t _glfwMessageTimeWin32(void);
+
+// Drops onto windows, in win32_dnd.c
+void _glfwRegisterDropTargetWin32(_GLFWwindow *window);
+void _glfwRevokeDropTargetWin32(_GLFWwindow *window);
 
 // The clipboard, in win32_clipboard.c, called by the helper window
 void _glfwRenderClipboardFormatWin32(UINT format);

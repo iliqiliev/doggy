@@ -1017,6 +1017,14 @@ def read_shell_environment(opts: Options | None = None) -> MappingProxyType[str,
     return read_resolved_shell_environment(tuple(shell))
 
 
+def powershell_quote(text: str) -> str:
+    # Quote text as a literal for PowerShell, in single quotes, in which all
+    # kinds of single quotes are escaped by doubling them
+    if text and re.fullmatch(r'[\w@%+=:,./\\-]+', text):
+        return text
+    return "'" + re.sub('([\'\u2018\u2019\u201a\u201b])', r'\1\1', text) + "'"
+
+
 def parse_uri_list(text: str) -> Generator[str, None, None]:
     "Get paths from file:// URLs"
     from urllib.parse import unquote, urlparse
@@ -1032,7 +1040,16 @@ def parse_uri_list(text: str) -> Generator[str, None, None]:
         except Exception:
             yield line
             continue
-        if purl.path:
+        if is_windows:
+            # file:///C:/x is C:\x and file://server/share/x is \\server\share\x
+            from urllib.request import url2pathname
+
+            path = purl.path
+            if purl.netloc and purl.netloc.lower() != 'localhost':
+                path = '//' + purl.netloc + path
+            if path:
+                yield url2pathname(path)
+        elif purl.path:
             yield unquote(purl.path)
 
 

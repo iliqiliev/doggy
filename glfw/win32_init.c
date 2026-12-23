@@ -29,6 +29,7 @@
 // Initialization, the event loop and system wide notifications
 
 #include "internal.h"
+#include <ole2.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -301,6 +302,10 @@ _glfwPlatformInit(bool *supports_window_occlusion) {
         _glfwInputErrorWin32(GLFW_PLATFORM_ERROR, "Win32: Failed to create the helper window");
         return false;
     }
+    // For drops onto windows, see win32_dnd.c
+    const HRESULT hr = OleInitialize(NULL);
+    if (SUCCEEDED(hr)) _glfw.win32.ole_initialized = true;
+    else _glfwInputError(GLFW_PLATFORM_ERROR, "Win32: Failed to initialize OLE, dropping onto windows will not work: 0x%lx", (unsigned long)hr);
     _glfw.win32.color_scheme = query_color_scheme();
     _glfwPollMonitorsWin32();
     return true;
@@ -308,6 +313,7 @@ _glfwPlatformInit(bool *supports_window_occlusion) {
 
 void
 _glfwPlatformTerminate(void) {
+    if (_glfw.win32.ole_initialized) OleUninitialize();
     if (_glfw.win32.helper_window) DestroyWindow(_glfw.win32.helper_window);
     if (_glfw.win32.helper_window_class) UnregisterClassW(MAKEINTATOM(_glfw.win32.helper_window_class), _glfw.win32.instance);
     if (_glfw.win32.window_class) UnregisterClassW(MAKEINTATOM(_glfw.win32.window_class), _glfw.win32.instance);

@@ -2999,6 +2999,18 @@ class Window:
         self.clipboard_request_manager.send_paste_event(is_primary_selection)
         return True
 
+    def shell_quote_function(self) -> Callable[[str], str]:
+        # The function to quote text for the shell at the prompt
+        if is_windows:
+            cmdline = self.child.foreground_cmdline
+            if cmdline and os.path.basename(cmdline[0]).lower().removesuffix('.exe') in ('powershell', 'pwsh'):
+                from .utils import powershell_quote
+
+                return powershell_quote
+        import shlex
+
+        return shlex.quote
+
     def paste_with_actions(self, text: str, from_drop: bool = False, is_uri_list: bool = False) -> None:
         if self.destroyed or not text:
             return
@@ -3008,20 +3020,17 @@ class Window:
             if not text:
                 return
         if 'quote-urls-at-prompt' in opts.paste_actions and self.at_prompt:
+            quote = self.shell_quote_function()
             if is_uri_list:
-                import shlex
-
                 urls = text.splitlines(keepends=False)
-                text = ' '.join(map(shlex.quote, urls))
+                text = ' '.join(map(quote, urls))
             else:
                 prefixes = '|'.join(map(re.escape, opts.url_prefixes))
                 m = re.match(f'({prefixes}):(.+)', text)
                 if m is not None:
                     scheme, rest = m.group(1), m.group(2)
                     if rest.startswith('//') or scheme in ('mailto', 'irc'):
-                        import shlex
-
-                        text = shlex.quote(text)
+                        text = quote(text)
         if 'replace-dangerous-control-codes' in opts.paste_actions:
             text = replace_c0_codes_except_nl_space_tab(text)
         if 'replace-newline' in opts.paste_actions and 'confirm' not in opts.paste_actions:

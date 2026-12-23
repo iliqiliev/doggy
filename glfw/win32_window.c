@@ -733,6 +733,7 @@ _glfwPlatformCreateWindow(_GLFWwindow *window, const _GLFWwndconfig *wndconfig, 
     }
     // From now on events are delivered to the window
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)window);
+    _glfwRegisterDropTargetWin32(window);
     return true;
 }
 
@@ -740,6 +741,7 @@ void
 _glfwPlatformDestroyWindow(_GLFWwindow *window) {
     if (_glfw.win32.disabledCursorWindow == window) enable_cursor(window);
     if (window->win32.handle) {
+        _glfwRevokeDropTargetWin32(window);
         SetWindowLongPtrW(window->win32.handle, GWLP_USERDATA, 0);
         DestroyWindow(window->win32.handle);
         window->win32.handle = NULL;
@@ -1202,22 +1204,6 @@ _glfwPlatformDragDataReady(const char *mime_type UNUSED, const char *data UNUSED
 
 int
 _glfwPlatformChangeDragImage(const GLFWimage *thumbnail UNUSED) {
-    return ENOTSUP;
-}
-
-void
-_glfwPlatformRequestDropUpdate(_GLFWwindow *window UNUSED) {}
-
-ssize_t
-_glfwPlatformReadAvailableDropData(GLFWwindow *w UNUSED, GLFWDropEvent *ev UNUSED, char *buffer UNUSED, size_t sz UNUSED) {
-    return -ENOTSUP;
-}
-
-void
-_glfwPlatformEndDrop(GLFWwindow *w UNUSED, GLFWDragOperationType op UNUSED) {}
-
-int
-_glfwPlatformRequestDropData(_GLFWwindow *window UNUSED, const char *mime UNUSED) {
     return ENOTSUP;
 }
 

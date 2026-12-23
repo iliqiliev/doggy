@@ -29,14 +29,14 @@ $(OUT)/pty-test.exe: pty-test.c Makefile
 # Parts of kitty, compiled the same way as they will be for kitty itself. The
 # warnings about formats are because MinGW assumes printf() is from the old C runtime.
 WINDOW_SOURCES = $(addprefix ../glfw/,init.c input.c monitor.c vulkan.c monotonic.c window.c backend_utils.c \
-	posix_thread.c null_joystick.c momentum-scroll.c win32_init.c win32_monitor.c win32_window.c win32_clipboard.c) \
+	posix_thread.c null_joystick.c momentum-scroll.c win32_init.c win32_monitor.c win32_window.c win32_clipboard.c win32_dnd.c) \
 	../gpu/opengl/driver.c ../gpu/opengl/gl-wrapper.c ../gpu/opengl/wgl.c compat/compat.c
 
 $(OUT)/window-test.exe: window-test.c $(WINDOW_SOURCES) $(wildcard ../glfw/*.h ../gpu/*.h ../gpu/opengl/*.h compat/*.h compat/sys/*.h) Makefile
 	mkdir -p $(OUT)
 	$(CC) $(filter-out -municode,$(CFLAGS)) -Wno-missing-field-initializers -Wno-format -Wno-format-extra-args \
 		-mno-ms-bitfields -D_FILE_OFFSET_BITS=64 -D_GLFW_WIN32 -include compat/compat.h -Icompat -I.. -I../glfw \
-		-static -o $@ window-test.c $(WINDOW_SOURCES) -lgdi32 -limm32 -ldwmapi -lbcrypt
+		-static -o $@ window-test.c $(WINDOW_SOURCES) -lgdi32 -limm32 -ldwmapi -lbcrypt -lole32 -luuid
 
 # The modules kitty loads at runtime, see glfw_path() and gpu_driver_path() in
 # kitty/constants.py. The OpenGL driver looks for Mesa, for software rendering,
@@ -49,7 +49,7 @@ MODULE_CFLAGS = $(filter-out -municode,$(CFLAGS)) -g -Wno-missing-field-initiali
 $(OUT)/kitty/glfw-win32.dll: $(GLFW_WIN32_SOURCES) $(wildcard ../glfw/*.h compat/*.h compat/sys/*.h) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(MODULE_CFLAGS) -D_GLFW_WIN32 -D_GLFW_BUILD_DLL -I../glfw -shared -static -o $@ $(GLFW_WIN32_SOURCES) \
-		-lgdi32 -limm32 -ldwmapi -lbcrypt
+		-lgdi32 -limm32 -ldwmapi -lbcrypt -lole32 -luuid
 
 $(OUT)/kitty/opengl.dll: $(OPENGL_SOURCES) $(wildcard ../gpu/*.h ../gpu/opengl/*.h compat/*.h compat/sys/*.h) Makefile
 	@mkdir -p $(dir $@)

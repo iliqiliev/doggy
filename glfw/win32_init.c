@@ -158,9 +158,7 @@ helper_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             // Kitty never blocks the end of the session, it only saves its state
             report_session_state(SESSION_STATE_QUERY_END);
             return TRUE;
-        case WM_ENDSESSION:
-            report_session_state(wparam ? SESSION_STATE_ENDING : SESSION_STATE_RUNNING);
-            return 0;
+        case WM_ENDSESSION: report_session_state(wparam ? SESSION_STATE_ENDING : SESSION_STATE_RUNNING); return 0;
         case WM_DISPLAYCHANGE: _glfwPollMonitorsWin32(); break;
         case WM_KITTY_START_DRAG: _glfwRunDragWin32((GLFWid)lparam); return 0;
         case WM_RENDERFORMAT: _glfwRenderClipboardFormatWin32((UINT)wparam); return 0;

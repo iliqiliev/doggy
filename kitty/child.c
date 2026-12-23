@@ -54,8 +54,7 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     unsigned long long stdin_handle = 0, extra_handle = 0;
     int inherit_cursor = 0;
     if (!PyArg_ParseTuple(
-            args, "zzO!O!II|KKp", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows, &stdin_handle, &extra_handle,
-            &inherit_cursor))
+            args, "zzO!O!II|KKp", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows, &stdin_handle, &extra_handle, &inherit_cursor))
         return NULL;
     const char **argv = string_list(argv_p);
     if (!argv) return NULL;

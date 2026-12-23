@@ -3,6 +3,7 @@
 
 
 import os
+import sys
 from collections import deque
 from collections.abc import Callable, Sequence
 from contextlib import suppress
@@ -91,7 +92,7 @@ class KittenUI:
         return self.func(args)
 
     def set_rc_fd_inheritable(self, inheritable: bool) -> None:
-        if is_windows:  # a socket handle, see Boss.add_fd_based_remote_control()
+        if sys.platform == 'win32':  # a socket handle, see Boss.add_fd_based_remote_control()
             os.set_handle_inheritable(self.rc_fd, inheritable)
         else:
             os.set_inheritable(self.rc_fd, inheritable)
@@ -146,6 +147,7 @@ class KittenUI:
                 os.close(r)
 
     def remote_control_on_windows(self, prefix: list[str], cmd: str | Sequence[str], **kw: Any) -> Any:
+        assert sys.platform == 'win32'
         # Only handles can be inherited, the socket and the standard ones, so
         # the password is passed in the environment of kitten
         import subprocess

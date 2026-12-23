@@ -3,10 +3,11 @@
 
 import hashlib
 import hmac
+import sys
 from contextlib import suppress
 from functools import lru_cache
 
-from kitty.constants import is_macos, is_windows
+from kitty.constants import is_macos
 
 
 @lru_cache(maxsize=8)
@@ -16,13 +17,14 @@ def machine_id(salt: str = '') -> str:
         from kitty.fast_data_types import cocoa_get_machine_id
 
         mid = cocoa_get_machine_id().rstrip().encode()
-    elif is_windows:
+    elif sys.platform == 'win32':
         # The id Windows makes when it is installed, as kitten reads it
         import winreg
 
-        with suppress(OSError), winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Cryptography', 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-        ) as key:
+        with (
+            suppress(OSError),
+            winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Cryptography', 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key,
+        ):
             mid = str(winreg.QueryValueEx(key, 'MachineGuid')[0]).strip().encode()
     else:
         with suppress(OSError), open('/etc/machine-id', 'rb') as f:

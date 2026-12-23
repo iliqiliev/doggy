@@ -934,6 +934,7 @@ class Child(BaseChild):
     terminal_ready_fd: int = -1
 
     def fork_in_conpty(self) -> int:
+        assert sys.platform == 'win32'
         # Windows has no fork() and no ttys: the child runs in ConPTY and
         # child_fd is the id of the pipes to it, for the ChildMonitor
         self.forked = True

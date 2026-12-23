@@ -4018,7 +4018,7 @@ class Boss:
 
             def run(stdin: int | None, stdout: int | None, stderr: int | None) -> None:
                 try:
-                    if is_windows:
+                    if sys.platform == 'win32':
                         # There are no signal handlers to clear and only
                         # handles can be inherited, of the file descriptors
                         # only the standard ones are inherited

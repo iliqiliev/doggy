@@ -11,9 +11,9 @@ import os
 import secrets
 import stat
 import struct
+import sys
 from typing import Literal, cast
 
-from kitty.constants import is_windows
 from kitty.fast_data_types import SHM_NAME_MAX, shm_open, shm_unlink
 
 
@@ -228,6 +228,8 @@ class WindowsSharedMemory(SharedMemory):
         unlink_on_exit: bool = False,
         ignore_close_failure: bool = False,
     ):
+        # Tells type checkers that the Windows only APIs below are available
+        assert sys.platform == 'win32'
         import _winapi
 
         self.unlink_on_exit = unlink_on_exit
@@ -277,6 +279,7 @@ class WindowsSharedMemory(SharedMemory):
 
     def _close_handle(self) -> None:
         if self._handle:
+            assert sys.platform == 'win32'
             import _winapi
 
             _winapi.CloseHandle(self._handle)
@@ -315,5 +318,5 @@ class WindowsSharedMemory(SharedMemory):
             self._close_handle()
 
 
-if is_windows:
+if sys.platform == 'win32':
     SharedMemory = WindowsSharedMemory  # type: ignore[misc]

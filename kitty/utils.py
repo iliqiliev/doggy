@@ -287,6 +287,7 @@ def open_with_windows(url: str, cwd: str | None = None) -> None:
     # Opens url with the program Windows uses for it, as Explorer does. Files
     # that Windows would run, such as programs and scripts, are not run, their
     # folder is opened instead.
+    assert sys.platform == 'win32'
     from urllib.parse import unquote, urlparse
 
     parsed = urlparse(url)
@@ -1243,7 +1244,7 @@ def name_of_signal(num: int) -> str | None:
 
 
 def is_pid_alive(pid: int) -> bool:
-    if is_windows:
+    if sys.platform == 'win32':
         # os.kill() terminates the process there, whatever the signal
         import _winapi
 
@@ -1436,6 +1437,7 @@ def timed_debug_print(*a: Any, sep: str = ' ', end: str = '\n') -> None:
 
 
 def adapt_subprocess_to_windows() -> None:
+    assert sys.platform == 'win32'
     # Makes subprocess work on Windows as kitty's code expects:
     # preexec_fn is not supported on Windows, kitty uses it only to restore
     # the handling of POSIX signals in children, so it is dropped.
@@ -1515,7 +1517,7 @@ def is_windows_gui_program(path: str) -> bool:
 # Open files so that they are not inherited by child processes
 O_CLOEXEC: int = getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOINHERIT', 0)
 
-if is_windows:
+if sys.platform == 'win32':
     import msvcrt
 
     # Locks on Windows are mandatory, so a byte far past the end of the file

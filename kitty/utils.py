@@ -273,8 +273,51 @@ def open_cmd(
     )
 
 
-def open_url(url: str | list[str], program: str | list[str] = 'default', cwd: str | None = None, extra_env: dict[str, str] | None = None) -> 'PopenType[bytes]':
-    return open_cmd(command_for_open(program), url, cwd=cwd, extra_env=extra_env)
+# The types of files that Windows runs when they are opened, besides those in PATHEXT
+WINDOWS_RUNNABLE_EXTENSIONS = frozenset('.appref-ms .cpl .hta .inf .jar .lnk .msi .msp .pif .ps1 .reg .scf .scr .url .vb .vbs .ws .wsc'.split())
+
+
+def open_with_windows(url: str, cwd: str | None = None) -> None:
+    # Opens url with the program Windows uses for it, as Explorer does. Files
+    # that Windows would run, such as programs and scripts, are not run, their
+    # folder is opened instead.
+    from urllib.parse import unquote, urlparse
+
+    parsed = urlparse(url)
+    path = None
+    if parsed.scheme == 'file':
+        path = unquote(parsed.path)
+        if re.match(r'/[a-zA-Z]:', path):
+            path = path[1:]
+        if parsed.netloc and parsed.netloc != 'localhost':
+            path = f'//{parsed.netloc}{path}'
+        path = os.path.normpath(path)
+    elif len(parsed.scheme) < 2:  # not a URL, the scheme is the drive letter of a path, if any
+        path = os.path.join(cwd, url) if cwd else url
+    if path is None:
+        os.startfile(url)  # type: ignore[attr-defined]
+        return
+    pathext = {x.lower() for x in os.environ.get('PATHEXT', '.com;.exe;.bat;.cmd').split(os.pathsep) if x}
+    ext = os.path.splitext(path)[1].lower()
+    if not os.path.isdir(path) and (ext in pathext or ext in WINDOWS_RUNNABLE_EXTENSIONS):
+        log_error(f'Not running {path}, opening the folder it is in instead')
+        path = os.path.dirname(path) or '.'
+    os.startfile(path, cwd=cwd or None)  # type: ignore[attr-defined]
+
+
+def open_url(
+    url: str | list[str], program: str | list[str] = 'default', cwd: str | None = None, extra_env: dict[str, str] | None = None
+) -> Optional['PopenType[bytes]']:
+    cmd = command_for_open(program)
+    if is_windows and cmd == ['xdg-open']:
+        # Windows has no xdg-open, it opens things itself
+        for x in [url] if isinstance(url, str) else url:
+            try:
+                open_with_windows(x, cwd)
+            except OSError as err:
+                log_error(f'Failed to open {x} with error: {err}')
+        return None
+    return open_cmd(cmd, url, cwd=cwd, extra_env=extra_env)
 
 
 def init_startup_notification_x11(window_handle: int, startup_id: str | None = None) -> Optional['StartupCtx']:

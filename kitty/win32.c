@@ -243,11 +243,39 @@ on_console_ctrl(DWORD event) {
     return handled;
 }
 
+static void CALLBACK
+on_signal_event(void *signo, BOOLEAN timed_out) {
+    (void)timed_out;
+    win32_raise_signal((int)(intptr_t)signo, 0, 0);
+}
+
+// Lets other processes raise signo in kitty, by setting the event named
+// Local\kitty-signal-<pid>-<signo>, as they send SIGUSR1 to kitty to make it
+// reload its config on other platforms. Called with signals_lock held.
+static void
+watch_signal_event(int signo) {
+    static HANDLE events[sizeof(signal_targets) / sizeof(signal_targets[0])];
+    if (events[signo]) return;
+    wchar_t name[64];
+    swprintf(name, sizeof(name) / sizeof(name[0]), L"Local\\kitty-signal-%lu-%d", GetCurrentProcessId(), signo);
+    HANDLE event = CreateEventW(NULL, FALSE, FALSE, name);
+    if (!event) return;
+    HANDLE wait;
+    if (!RegisterWaitForSingleObject(&wait, event, on_signal_event, (void *)(intptr_t)signo, INFINITE, WT_EXECUTEDEFAULT)) {
+        CloseHandle(event);
+        return;
+    }
+    events[signo] = event;
+}
+
 void
 win32_handle_signals(int signal_fd, const int *signals, size_t count) {
     AcquireSRWLockExclusive(&signals_lock);
     for (size_t i = 0; i < count; i++) {
-        if (signals[i] > 0 && signals[i] < (int)(sizeof(signal_targets) / sizeof(signal_targets[0]))) signal_targets[signals[i]] = signal_fd;
+        if (signals[i] > 0 && signals[i] < (int)(sizeof(signal_targets) / sizeof(signal_targets[0]))) {
+            signal_targets[signals[i]] = signal_fd;
+            if (signals[i] == SIGUSR1 || signals[i] == SIGUSR2) watch_signal_event(signals[i]);
+        }
     }
     const bool install = !ctrl_handler_installed;
     ctrl_handler_installed = true;

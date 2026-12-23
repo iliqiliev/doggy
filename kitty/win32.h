@@ -45,7 +45,9 @@ void win32_loop_destroy(int wakeup_fd);
 void win32_wakeup(int wakeup_fd);
 // Empties a wakeup source, as reading from a wakeup fd does
 void win32_drain(int fd);
-// Delivers these signals to the loop with this signal source
+// Delivers these signals to the loop with this signal source. SIGUSR1 and
+// SIGUSR2 are raised when other processes set the event named
+// Local\kitty-signal-<pid of kitty>-<signal number>.
 void win32_handle_signals(int signal_fd, const int *signals, size_t count);
 void win32_stop_handling_signals(int signal_fd);
 // Delivers a signal to the loop that handles it, from any thread. For SIGCHLD

@@ -1880,8 +1880,6 @@ class Boss:
             and not hasattr(self, 'config_reload_watcher_process')
             and opts.all_config_paths
             and kitten_available()
-            # It tells kitty to reload with SIGUSR1, which Windows does not have
-            and not is_windows
         ):
             self.config_reload_watcher_process = subprocess.Popen(
                 [kitten_exe(), '__watch_conf__', str(os.getpid()), str(int(opts.auto_reload_config * 1000))] + list(opts.all_config_paths),

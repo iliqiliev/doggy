@@ -367,7 +367,7 @@ func is_kitty_gui_cmdline(exe string, cmd ...string) bool {
 	if len(cmd) == 0 {
 		return false
 	}
-	if filepath.Base(exe) != "kitty" {
+	if name := filepath.Base(exe); name != "kitty" && !(runtime.GOOS == "windows" && (name == "kitty.exe" || name == "kitty.com")) {
 		return false
 	}
 	if len(cmd) == 1 {
@@ -454,6 +454,20 @@ func ReloadConfigInKitty(in_parent_only bool) error {
 				if exe, eerr := p.Exe(); eerr == nil {
 					if c, err := p.CmdlineSlice(); err == nil && is_kitty_gui_cmdline(exe, c...) {
 						return send_reload_config_signal(p)
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if runtime.GOOS == "windows" {
+		// Listing processes is fast on Windows and there is no ps
+		procs, _ := process.Processes()
+		for _, p := range procs {
+			if name, err := p.Name(); err == nil && strings.HasPrefix(strings.ToLower(name), "kitty") {
+				if cmdline, err := p.CmdlineSlice(); err == nil {
+					if exe, err := p.Exe(); err == nil && is_kitty_gui_cmdline(exe, cmdline...) {
+						_ = send_reload_config_signal(p)
 					}
 				}
 			}

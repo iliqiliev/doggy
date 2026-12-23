@@ -1,12 +1,11 @@
 package config
 
 import (
-	"errors"
+	"github.com/kovidgoyal/kitty/tools/utils"
 
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// kitty cannot be signalled on Windows
 func send_reload_config_signal(p *process.Process) error {
-	return errors.ErrUnsupported
+	return utils.RaiseSignalInKitty(int(p.Pid), utils.KittySIGUSR1)
 }

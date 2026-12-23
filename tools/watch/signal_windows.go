@@ -1,10 +1,9 @@
 package watch
 
 import (
-	"errors"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
-// kitty cannot be signalled on Windows
 func signal_kitty_to_reload_config(kitty_pid int) error {
-	return errors.ErrUnsupported
+	return utils.RaiseSignalInKitty(kitty_pid, utils.KittySIGUSR1)
 }

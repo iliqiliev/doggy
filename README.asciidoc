@@ -27,6 +27,7 @@ Working on Windows:
 * [x] Fonts, images and the kitty keyboard protocol
 * [x] Kittens such as icat, ssh, diff, hints, themes, transfer and choose-app
 * [x] Remote control with `kitten @`
+* [x] Copy and paste with the clipboard of Windows
 * [x] Drag and drop of files and text, both ways
 * [x] Notifications
 * [x] Software rendering on machines without OpenGL 3.1

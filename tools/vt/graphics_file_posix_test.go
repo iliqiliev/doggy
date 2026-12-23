@@ -1,3 +1,5 @@
+//go:build !windows
+
 package vt
 
 import "golang.org/x/sys/unix"

@@ -1,0 +1,341 @@
+// License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
+
+// These tests run /bin/sh as ssh, and use FIFOs and extended attributes
+//go:build !windows
+
+package remote_file
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/kovidgoyal/kitty/tools/utils"
+	"github.com/kovidgoyal/kitty/tools/utils/shlex"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestDownloadFailurePreservesDestination(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		name := "new"
+		if existing {
+			name = "existing"
+		}
+		t.Run(name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "file")
+			const original = "existing local contents"
+			if existing {
+				if err := os.WriteFile(dest, []byte(original), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf partial; exit 1"}}
+			master := new_control_master(conn, "/remote/file", dest)
+			if err := master.Download(); err == nil {
+				t.Fatal("download succeeded despite the SSH command failing")
+			}
+			data, err := os.ReadFile(dest)
+			if existing {
+				if err != nil || string(data) != original {
+					t.Fatalf("destination: %q, %v, want %q", data, err, original)
+				}
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("failed download created a destination: %q, %v", data, err)
+			}
+			if entries, err := os.ReadDir(filepath.Dir(dest)); err != nil || len(entries) != utils.IfElse(existing, 1, 0) {
+				t.Fatalf("failed download left files behind: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestDownloadWritesThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target, dest := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", dest); err != nil {
+		t.Fatal(err)
+	}
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf downloaded"}}
+	if err := new_control_master(conn, "/remote/file", dest).Download(); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := os.Readlink(dest); err != nil || link != "target" {
+		t.Fatalf("destination symlink: %q, %v", link, err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "downloaded" {
+		t.Fatalf("destination contents: %q, %v", data, err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0640 {
+		t.Fatalf("destination mode: %o, want 640", mode)
+	}
+}
+
+func TestDownloadReplaceOrWriteInPlace(t *testing.T) {
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf new"}}
+	inode := func(path string) uint64 {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uint64(st.Sys().(*syscall.Stat_t).Ino)
+	}
+	for _, tc := range []struct {
+		name string
+		// setup prepares dir/file and returns the other paths that must
+		// see the new contents, or nil to skip the test.
+		setup        func(t *testing.T, dir, dest string) []string
+		want_replace bool
+	}{
+		{name: "plain", want_replace: runtime.GOOS == "linux", setup: func(t *testing.T, dir, dest string) []string { return []string{} }},
+		{name: "hardlink", setup: func(t *testing.T, dir, dest string) []string {
+			link := filepath.Join(dir, "hardlink")
+			if err := os.Link(dest, link); err != nil {
+				t.Fatal(err)
+			}
+			return []string{link}
+		}},
+		{name: "xattr", setup: func(t *testing.T, dir, dest string) []string {
+			if err := unix.Setxattr(dest, "user.kitty-test", []byte("x"), 0); err != nil {
+				return nil
+			}
+			return []string{}
+		}},
+		{name: "readonly_dir", setup: func(t *testing.T, dir, dest string) []string {
+			if os.Geteuid() == 0 {
+				return nil // directory permissions do not apply to root
+			}
+			if err := os.Chmod(dir, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(dir, 0700); err != nil {
+					t.Error(err)
+				}
+			})
+			return []string{}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "file")
+			if err := os.WriteFile(dest, []byte("original contents"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			before := inode(dest)
+			others := tc.setup(t, dir, dest)
+			if others == nil {
+				t.Skip("not supported here")
+			}
+			if err := new_control_master(conn, "/remote/file", dest).Download(); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range append(others, dest) {
+				if data, err := os.ReadFile(path); err != nil || string(data) != "new" {
+					t.Fatalf("%s contents: %q, %v", path, data, err)
+				}
+			}
+			if replaced := inode(dest) != before; replaced != tc.want_replace {
+				t.Fatalf("destination replaced: %v, want: %v", replaced, tc.want_replace)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != len(others)+1 {
+				t.Fatalf("unexpected directory contents: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestDownloadReportsLocalErrors(t *testing.T) {
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf new"}}
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if err := unix.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{t.TempDir(): "is a directory", fifo: "no process reading"}
+	// Writing to /dev/full fails only after the download succeeds.
+	if _, err := os.Stat("/dev/full"); err == nil {
+		cases["/dev/full"] = "no space left"
+	}
+	for dest, expected := range cases {
+		master := new_control_master(conn, "/remote/file", dest)
+		if err := master.Download(); err == nil {
+			t.Fatalf("download to %s succeeded", dest)
+		}
+		if !strings.Contains(master.LastErrorLog, expected) {
+			t.Fatalf("error log for %s does not contain %q: %q", dest, expected, master.LastErrorLog)
+		}
+	}
+}
+
+func TestOpenFileTempDir(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	// A failure must not leave the temporary directory behind.
+	conn := &SSHConnectionData{Binary: filepath.Join(tmp, "missing-ssh"), Hostname: "test-host"}
+	if result, err := open_file(conn, "/remote/file.txt", "test-host"); err == nil || result != "" {
+		t.Fatalf("open with a failing ssh: %q, %v", result, err)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Fatalf("failed open left files behind: %v, %v", entries, err)
+	}
+	// On success the directory is kept, for kitty to delete when it exits.
+	conn = &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{"/bin/sh", "-c", "printf data"}}
+	result, err := open_file(conn, "/remote/file.txt", "test-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(filepath.Base(filepath.Dir(result)), open_tdir_prefix) || filepath.Base(result) != "file.txt" {
+		t.Fatalf("unexpected path for opened file: %s", result)
+	}
+	if data, err := os.ReadFile(result); err != nil || string(data) != "data" {
+		t.Fatalf("opened file contents: %q, %v", data, err)
+	}
+}
+
+//kitty:race
+func TestRemoteEditFinalUpload(t *testing.T) {
+	const ssh_script = `for arg in "$@"; do
+    case "$arg" in
+        -fN) exit 0 ;;
+        check)
+            if [ "$KITTY_TEST_SSH_MODE" = master-died ] && [ -f "$KITTY_TEST_EDITED_PATH" ]; then exit 255; fi
+            exit 0 ;;
+        exit) touch "$KITTY_TEST_SSH_CLOSED"; exit 0 ;;
+        hostname) printf 'test-host\n'; exit 0 ;;
+        '>')
+            if [ "$KITTY_TEST_SSH_MODE" != success ]; then cat >/dev/null; exit 255; fi
+            cat > "$KITTY_TEST_REMOTE_FILE"; exit $? ;;
+    esac
+done
+cat "$KITTY_TEST_REMOTE_FILE"
+`
+	const editor_script = `printf 'edited content\n' > "$1"
+printf '%s' "$1" > "$KITTY_TEST_EDITED_PATH"
+`
+	for _, tc := range []struct {
+		name, mode                 string
+		ssh_kitten, editor_missing bool
+		want_error, want_copy      bool
+	}{
+		{name: "uploaded", mode: "success"},
+		{name: "upload_failed", mode: "upload-failed", want_error: true, want_copy: true},
+		{name: "master_died", mode: "master-died", want_error: true, want_copy: true},
+		{name: "editor_start_failed", mode: "success", editor_missing: true, want_error: true},
+		{name: "ssh_kitten_uploaded", mode: "success", ssh_kitten: true},
+		{name: "ssh_kitten_upload_failed", mode: "upload-failed", ssh_kitten: true, want_error: true, want_copy: true},
+	} {
+		// Create the scripts before any subtest runs. Writing an executable
+		// while a parallel subtest forks a child would leak the writable fd into
+		// that child until it execs, causing exec of the script to fail with
+		// ETXTBSY (text file busy).
+		directory := t.TempDir()
+		remote := filepath.Join(directory, "remote.txt")
+		ssh := filepath.Join(directory, "ssh")
+		editor := filepath.Join(directory, "editor")
+		closed := filepath.Join(directory, "closed")
+		// Settings are embedded in the scripts rather than the environment so cases can run in parallel.
+		header := fmt.Sprintf("#!/bin/sh\nKITTY_TEST_REMOTE_FILE=%s\nKITTY_TEST_EDITED_PATH=%s\nKITTY_TEST_SSH_CLOSED=%s\nKITTY_TEST_SSH_MODE=%s\n",
+			shlex.Quote(remote), shlex.Quote(filepath.Join(directory, "edited-path")), shlex.Quote(closed), shlex.Quote(tc.mode))
+		for path, data := range map[string]string{remote: "original content\n", ssh: header + ssh_script, editor: header + editor_script} {
+			if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			editor := editor
+			conn := &SSHConnectionData{Binary: ssh, Hostname: "test-host", IsSSHKitten: tc.ssh_kitten, SSHKittenCmdline: []string{ssh}}
+			master := new_control_master(conn, "/remote/note with spaces.txt", "")
+			if err := master.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				master.Close()
+				_ = os.RemoveAll(master.tdir)
+			})
+			if err := master.Download(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.editor_missing {
+				editor = filepath.Join(directory, "missing-editor")
+			}
+			err := func() error {
+				defer master.Close()
+				return edit_and_upload(master, []string{editor})
+			}()
+			if (err != nil) != tc.want_error {
+				t.Fatalf("edit_loop error: %v, want error: %v", err, tc.want_error)
+			}
+			data, read_err := os.ReadFile(master.Dest)
+			if tc.want_copy {
+				if read_err != nil || string(data) != "edited content\n" {
+					t.Errorf("edited copy was not retained after cleanup: %q, %v", data, read_err)
+				}
+				if !strings.Contains(err.Error(), master.Dest) {
+					t.Errorf("upload error does not identify the recovery path: %v", err)
+				}
+			} else if !os.IsNotExist(read_err) {
+				t.Errorf("temporary copy was not cleaned up: %v", read_err)
+			}
+			data, read_err = os.ReadFile(remote)
+			want := "original content\n"
+			if !tc.want_error {
+				want = "edited content\n"
+			}
+			if read_err != nil || string(data) != want {
+				t.Errorf("remote contents: %q, %v, want %q", data, read_err, want)
+			}
+			_, close_err := os.Stat(closed)
+			if !tc.ssh_kitten && close_err != nil {
+				t.Error("SSH control connection was not closed:", close_err)
+			} else if tc.ssh_kitten && !os.IsNotExist(close_err) {
+				t.Error("borrowed ssh kitten connection was closed")
+			}
+		})
+	}
+}
+
+func TestUploadSkipsSyncedContents(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "file")
+	write := func(data string) {
+		if err := os.WriteFile(dest, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A missing binary makes any upload attempt fail without spawning a process.
+	conn := &SSHConnectionData{IsSSHKitten: true, SSHKittenCmdline: []string{filepath.Join(filepath.Dir(dest), "missing-ssh")}}
+	master := new_control_master(conn, "/remote/file", dest)
+	write("synced")
+	master.last_synced = sha256.New()
+	master.last_synced.Write([]byte("synced"))
+	if err := master.Upload(true); err != nil {
+		t.Fatalf("upload of already synced contents was attempted: %v", err)
+	}
+	write("edited")
+	if err := master.Upload(true); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("upload of edited contents was not attempted: %v", err)
+	}
+	// A failed upload may have partially overwritten the remote, so even the
+	// previously synced contents must be uploaded again.
+	write("synced")
+	if err := master.Upload(true); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("upload after a failed upload was skipped: %v", err)
+	}
+}

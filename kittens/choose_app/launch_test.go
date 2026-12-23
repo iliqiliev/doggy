@@ -369,11 +369,14 @@ func TestOpenTargetsWait(t *testing.T) {
 	check(launchers{run: run, activate: activate, wait: wait, use_exit_status: true}, in_terminal, [][]string{{"foot", "-e", "nvim", a}, {"foot", "-e", "nvim", b}}, nil, 1)
 	settings.Terminal = default_terminal
 
+	if runtime.GOOS == "windows" {
+		return // the rest runs programs with sh and uses a FIFO
+	}
 	// Real programs are run concurrently, and waited for. The program for a
 	// blocks reading from a FIFO until the program for b writes to it, so
 	// this deadlocks unless both run concurrently, and a.out exists only if
 	// the program for a was waited for.
-	if err := syscall.Mkfifo(filepath.Join(tdir, "files", "fifo"), 0o600); err != nil {
+	if err := mkfifo(filepath.Join(tdir, "files", "fifo")); err != nil {
 		t.Fatal(err)
 	}
 	l := waiting_launchers(false)

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 const blocking_timeout = 2 * time.Second
@@ -23,20 +21,11 @@ func wait_for[T any](t *testing.T, result chan T, fifo_path, what string) (ans T
 		return
 	case <-time.After(blocking_timeout):
 		if fifo_path != "" {
-			if f, err := os.OpenFile(fifo_path, os.O_WRONLY|unix.O_NONBLOCK, 0); err == nil {
-				f.Close()
-			}
+			unblock_fifo(fifo_path)
 		}
 		t.Fatalf("%s blocked", what)
 	}
 	return
-}
-
-func make_fifo(t *testing.T, path string) {
-	t.Helper()
-	if err := unix.Mkfifo(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
 }
 
 //kitty:race

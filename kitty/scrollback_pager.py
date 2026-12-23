@@ -8,7 +8,7 @@ import os
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
-from .constants import kitten_exe, kitty_exe
+from .constants import kitten_exe, kitty_console_exe
 from .fast_data_types import add_timer, get_boss, monotonic, remove_timer, stdin_stream_close, stdin_stream_start, stdin_stream_write
 from .utils import log_error, which
 
@@ -93,7 +93,7 @@ def resolve_scrollback_pager(cmd: Sequence[str]) -> ScrollbackPager:
         if exe == 'kitten':
             resolved = kitten_exe()
         elif exe == 'kitty':
-            resolved = kitty_exe()
+            resolved = kitty_console_exe()
         else:
             resolved = which(exe) or ''
         if not resolved:

@@ -90,6 +90,18 @@ def kitty_exe() -> str:
 
 
 @run_once
+def kitty_console_exe() -> str:
+    # For programs run in kitty windows: kitty.exe is a GUI program on Windows,
+    # which gets no console, the console of the window, so the kittens it runs
+    # get consoles of their own. kitty.com is the same as a console program.
+    if is_windows:
+        ans = os.path.join(os.path.dirname(kitty_exe()), 'kitty.com')
+        if os.path.exists(ans):
+            return ans
+    return kitty_exe()
+
+
+@run_once
 def kitten_exe() -> str:
     return os.path.join(os.path.dirname(kitty_exe()), 'kitten' + exe_ext)
 

@@ -392,16 +392,63 @@ is_wrapped_kitten(const char *arg) {
     return strstr(" " WRAPPED_KITTENS " ", buf);
 }
 
+#ifdef _WIN32
+static void append_quoted_arg(char **ans, size_t *len, size_t *cap, const char *arg);
+
+static BOOL WINAPI
+leave_interrupts_to_kitten(DWORD type) {
+    return type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT;
+}
+
+static HANDLE
+inheritable_std_handle(DWORD which) {
+    HANDLE h = GetStdHandle(which), ans = NULL;
+    if (h && h != INVALID_HANDLE_VALUE) DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &ans, 0, TRUE, DUPLICATE_SAME_ACCESS);
+    return ans;
+}
+
+// There is no exec() on Windows, the execv() of the C runtime starts a new
+// process and exits at once, so shells and kitty windows think the kitten has
+// finished, and it does not quote the arguments. So run kitten and wait for it.
+static void
+run_kitten_and_exit(const char *exe, int argc, char *argv[]) {
+    char *cmdline = NULL;
+    size_t len = 0, cap = 0;
+    for (int i = 0; i < argc; i++) append_quoted_arg(&cmdline, &len, &cap, argv[i]);
+    STARTUPINFOA si = {
+        .cb = sizeof(si), .dwFlags = STARTF_USESTDHANDLES, .hStdInput = inheritable_std_handle(STD_INPUT_HANDLE),
+        .hStdOutput = inheritable_std_handle(STD_OUTPUT_HANDLE), .hStdError = inheritable_std_handle(STD_ERROR_HANDLE)};
+    PROCESS_INFORMATION pi = {0};
+    fflush(stdout); fflush(stderr);
+    if (!CreateProcessA(exe, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "Failed to execute kitten (%s) with error: %lu\n", exe, GetLastError());
+        exit(1);
+    }
+    SetConsoleCtrlHandler(leave_interrupts_to_kitten, TRUE);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    exit((int)code);
+}
+#endif
+
 static void
 exec_kitten(int argc, char *argv[], char *exe_dir) {
     char exe[PATH_MAX + 1] = {0};
+#ifdef _WIN32
+    safe_snprintf(exe, PATH_MAX, "%s\\kitten.exe", exe_dir);
+#else
     safe_snprintf(exe, PATH_MAX, "%s/kitten", exe_dir);
+#endif
     argv[0] = "kitten";
     if (being_tested) {
         printf("kitten_exe: %s\n", exe);
         output_argv("argv", argc, argv);
         exit(0);
     }
+#ifdef _WIN32
+    run_kitten_and_exit(exe, argc, argv);
+#endif
     errno = 0;
     execv(exe, argv);
     fprintf(stderr, "Failed to execute kitten (%s) with error: %s\n", exe, strerror(errno));

@@ -66,7 +66,7 @@ from .constants import (
     is_windows,
     kitten_available,
     kitten_exe,
-    kitty_exe,
+    kitty_console_exe,
     logo_png_file,
     supports_primary_selection,
     website_url,
@@ -1885,7 +1885,7 @@ class Boss:
             urls: list[str] = getattr(sys, 'cmdline_args_for_open', [])
             if urls:
                 delattr(sys, 'cmdline_args_for_open')
-                sess = create_sessions(get_options(), self.args, special_window=SpecialWindow([kitty_exe(), '+runpy', 'input()']))
+                sess = create_sessions(get_options(), self.args, special_window=SpecialWindow([kitty_console_exe(), '+runpy', 'input()']))
                 self.startup_first_child(first_os_window_id, startup_sessions=tuple(sess))
                 self.launch_urls(*urls)
             elif create_windows is not None:
@@ -3242,7 +3242,7 @@ class Boss:
                 if w is not None:
                     env['KITTY_BASIC_COLORS'] = json.dumps(w.screen.color_profile.basic_colors())
             else:
-                cmd = [kitty_exe(), '+runpy', 'from kittens.runner import main; main()']
+                cmd = [kitty_console_exe(), '+runpy', 'from kittens.runner import main; main()']
                 env['PYTHONWARNINGS'] = 'ignore'
             remote_control_fd = -1
             if end_kitten.allow_remote_control:
@@ -3534,7 +3534,7 @@ class Boss:
     @ac('misc', 'Run the kitty shell to control kitty with commands')
     def kitty_shell(self, window_type: str = 'window') -> None:
         kw: dict[str, Any] = {}
-        cmd = [kitty_exe(), '@']
+        cmd = [kitty_console_exe(), '@']
         aw = self.window_for_dispatch or self.active_window
         if aw is not None:
             env = {'KITTY_SHELL_ACTIVE_WINDOW_ID': str(aw.id)}

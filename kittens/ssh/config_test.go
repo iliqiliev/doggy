@@ -289,8 +289,9 @@ func TestSSHCopyDirectoryMetadata(t *testing.T) {
 		if h.Typeflag != tar.TypeDir {
 			t.Errorf("%s: not a directory", name)
 		}
-		if h.Mode != int64(d.mode) {
-			t.Errorf("%s: permissions %04o != %04o", name, h.Mode, d.mode)
+		// Windows has no permissions for directories
+		if expected := utils.IfElse(runtime.GOOS == "windows", 0o755, d.mode); h.Mode != int64(expected) {
+			t.Errorf("%s: permissions %04o != %04o", name, h.Mode, expected)
 		}
 		if expected := time.Unix(1600000000+int64(i)*60, 0); !h.ModTime.Equal(expected) {
 			t.Errorf("%s: modification time %s != %s", name, h.ModTime, expected)

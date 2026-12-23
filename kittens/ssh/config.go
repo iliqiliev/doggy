@@ -4,6 +4,7 @@ package ssh
 
 import (
 	"archive/tar"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/kovidgoyal/kitty/tools/config"
@@ -315,6 +317,28 @@ func excluded(pattern, path string) bool {
 	return false
 }
 
+// The permissions of the file on the remote, without the setuid, setgid and
+// sticky bits. Windows has only a read-only attribute, so there, as Git for
+// Windows does, directories get 0755, and files 0644 or, when they start with
+// #!, 0755, without write permission if they are read-only.
+func posix_permissions(st fs.FileInfo, data []byte) fs.FileMode {
+	perm := st.Mode().Perm()
+	if runtime.GOOS != "windows" || st.Mode()&fs.ModeSymlink != 0 {
+		return perm
+	}
+	if st.IsDir() {
+		return 0o755
+	}
+	ans := fs.FileMode(0o644)
+	if bytes.HasPrefix(data, []byte("#!")) {
+		ans = 0o755
+	}
+	if perm&0o200 == 0 {
+		ans &^= 0o222
+	}
+	return ans
+}
+
 func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[file_unique_id]string, local_path, arcname string, exclude_patterns []string) error {
 	s, err := os.Lstat(local_path)
 	if err != nil {
@@ -326,7 +350,7 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 			h.Name = strings.TrimRight(h.Name, "/") + "/"
 		}
 		h.Size = int64(len(data))
-		h.Mode = int64(st.Mode().Perm()) // discard the setuid, setgid and sticky bits
+		h.Mode = int64(posix_permissions(st, data))
 		h.ModTime = st.ModTime()
 		h.AccessTime, h.ChangeTime = access_and_change_times(path, st)
 		h.Format = tar.FormatPAX
@@ -341,7 +365,7 @@ func get_file_data(callback func(h *tar.Header, data []byte) error, seen map[fil
 		}
 		err = cb(&tar.Header{
 			Typeflag: tar.TypeSymlink,
-			Linkname: target,
+			Linkname: filepath.ToSlash(target), // the remote has POSIX paths
 		}, nil, arcname, local_path, s)
 		if err != nil {
 			return err

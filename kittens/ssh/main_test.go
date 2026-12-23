@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -148,6 +149,10 @@ func TestSSHTarfile(t *testing.T) {
 	}
 	for _, x := range []string{"kitty", "kitten"} {
 		p := filepath.Join(tdir, "home", cd.host_opts.Remote_dir, "kitty", "bin", x)
+		if runtime.GOOS == "windows" {
+			// executables are those with extensions such as .exe there
+			break
+		}
 		if err = utils.Access(p, utils.X_OK); err != nil {
 			t.Fatalf("Cannot execute %s with error: %s", x, err)
 		}

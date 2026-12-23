@@ -65,18 +65,33 @@ func Abspath(path string) string {
 	return path
 }
 
+// The suffix of the names of executables
+func exe_suffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
+func is_kitty_exe_name(name string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(name, "kitty.exe")
+	}
+	return name == "kitty"
+}
+
 var KittyExe = sync.OnceValue(func() string {
 	if kitty_pid := os.Getenv("KITTY_PID"); kitty_pid != "" {
 		if kp, err := strconv.ParseInt(kitty_pid, 10, 32); err == nil {
 			if p, err := process.NewProcess(int32(kp)); err == nil {
-				if exe, err := p.Exe(); err == nil && filepath.IsAbs(exe) && filepath.Base(exe) == "kitty" {
+				if exe, err := p.Exe(); err == nil && filepath.IsAbs(exe) && is_kitty_exe_name(filepath.Base(exe)) {
 					return exe
 				}
 			}
 		}
 	}
 	if exe, err := os.Executable(); err == nil {
-		ans := filepath.Join(filepath.Dir(exe), "kitty")
+		ans := filepath.Join(filepath.Dir(exe), "kitty"+exe_suffix())
 		if s, err := os.Stat(ans); err == nil && !s.IsDir() {
 			return ans
 		}

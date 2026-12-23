@@ -371,6 +371,8 @@ def _run_app(
         global_shortcuts = {}
         set_window_icon()
     if _is_panel_kitten and not is_layer_shell_supported():
+        if is_windows:
+            raise SystemExit('Panels, such as the quick access terminal, are not supported on Windows')
         raise SystemExit('Cannot create panels as the window manager/compositor does not support the necessary protocols')
     pos_x, pos_y = None, None
     if args.grab_keyboard:

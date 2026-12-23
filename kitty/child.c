@@ -14,6 +14,7 @@
 // There is no fork() and no pty on Windows: children run in ConPTY, which
 // kitty connects to with pipes, see kitty/win32.h
 #include "win32.h"
+#include "win32-sockets.h"
 
 static const char **
 string_list(PyObject *src) {
@@ -80,7 +81,22 @@ win32_descendants_py(PyObject *self UNUSED, PyObject *pid_) {
     return ans;
 }
 
+static PyObject *
+win32_unix_listen_py(PyObject *self UNUSED, PyObject *args) {
+    const char *path;
+    if (!PyArg_ParseTuple(args, "s", &path)) return NULL;
+    char err[1024];
+    int fd;
+    Py_BEGIN_ALLOW_THREADS;
+    fd = win32_unix_listen(path, err, sizeof(err));
+    Py_END_ALLOW_THREADS;
+    if (fd < 0) return PyErr_Format(PyExc_OSError, "%s", err);
+    return PyLong_FromLong(fd);
+}
+
 static PyMethodDef module_methods[] = {
+    {"win32_unix_listen", (PyCFunction)win32_unix_listen_py, METH_VARARGS,
+     "win32_unix_listen(path) -> fd\n\nListen on a new AF_UNIX socket at path, which Python on Windows cannot do."},
     {"win32_descendants", (PyCFunction)win32_descendants_py, METH_O,
      "win32_descendants(pid) -> [(pid, name of the executable), ...]\n\n"
      "The processes started by the process with this pid and by those they started, parents before children."},

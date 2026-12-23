@@ -17,10 +17,10 @@
 #include <signal.h>
 #ifdef _WIN32
 // Children run in ConPTY and are connected to kitty by pipes, which are
-// polled, read, written and closed with the functions of win32.h. There is
-// no talk thread on Windows yet.
+// polled, read, written and closed with the functions of win32.h. The talk
+// thread uses the sockets of win32-sockets.h.
 #include "win32.h"
-#define NO_TALK_THREAD
+#include "win32-sockets.h"
 struct winsize {
     unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel;
 };
@@ -415,13 +415,9 @@ new_childmonitor_object(PyTypeObject *type, PyObject *args, PyObject UNUSED *kwd
     // over UNIX sockets. In particular, the single instance socket is an
     // abstract UNIX socket on Linux, which any process on the system can
     // connect to.
-#ifdef NO_TALK_THREAD
-    if (talk_fd > -1 || listen_fd > -1) {
-        PyErr_SetString(PyExc_OSError, "Listening for connections is not supported on this platform yet");
-        free_loop_data(&self->io_loop_data);
-        Py_TYPE(self)->tp_free((PyObject *)self);
-        return NULL;
-    }
+#ifdef _WIN32
+    self->verify_talk_peer_uid = talk_fd > -1 && win32_socket_is_unix(talk_fd);
+    self->verify_listen_peer_uid = listen_fd > -1 && win32_socket_is_unix(listen_fd);
 #else
     self->verify_talk_peer_uid = talk_fd > -1 && peer_credentials_are_available(talk_fd);
     self->verify_listen_peer_uid = listen_fd > -1 && peer_credentials_are_available(listen_fd);
@@ -494,9 +490,7 @@ wakeup_main_thread(ChildMonitor *self) {
 }
 
 static void *io_loop(void *data);
-#ifndef NO_TALK_THREAD
 static void *talk_loop(void *data);
-#endif
 static void send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_async_response);
 static void wakeup_talk_loop(bool);
 static bool add_peer_to_injection_queue(int peer_fd, int pipe_fd, PeerType type);
@@ -2815,29 +2809,6 @@ io_loop(void *data) {
 // }}}
 
 // {{{ Talk thread functions
-#ifdef NO_TALK_THREAD
-static int
-start_talk_thread(ChildMonitor *self UNUSED) {
-    return ENOSYS;
-}
-
-static void
-wakeup_talk_loop(bool in_signal_handler UNUSED) {}
-
-static bool
-add_peer_to_injection_queue(int peer_fd UNUSED, int pipe_fd UNUSED) {
-    return false;
-}
-
-static void
-send_response_to_peer(id_type peer_id UNUSED, const char *msg UNUSED, size_t msg_sz UNUSED, bool is_async_response UNUSED) {}
-
-static PyObject *
-fail_next_accepts(PyObject *s UNUSED, PyObject *a UNUSED) {
-#define fail_next_accepts_doc "fail_next_accepts(n) -> make the next n talk thread accepts fail for testing"
-    Py_RETURN_NONE;
-}
-#else
 
 typedef struct {
     int fd;
@@ -2875,10 +2846,36 @@ typedef struct {
 } TalkData;
 static TalkData talk_data = {0};
 
+#ifdef _WIN32
+// The talk thread polls sockets, so it is woken up by a socket, not by its loop
+static int talk_wakeup_socket = -1;
+#define SHUT_RD 0
+#define SHUT_RDWR 2
+#define MSG_NOSIGNAL 0
+#define accept(fd, addr, addrlen) win32_socket_accept(fd)
+#define recv(fd, buf, sz, flags) win32_socket_recv(fd, buf, sz)
+#define send(fd, buf, sz, flags) win32_socket_send(fd, buf, sz)
+#define shutdown(fd, how) win32_socket_shutdown(fd, how)
+#define poll(fds, count, timeout) win32_socket_poll(fds, count, timeout)
+#define close_socket(fd) win32_socket_close(fd)
+#define set_socket_nonblocking(fd) win32_socket_set_nonblocking(fd)
+#else
+#define close_socket(fd) safe_close(fd, __FILE__, __LINE__)
+static void
+set_socket_nonblocking(int fd) {
+    // MSG_DONTWAIT still blocks on macOS
+    int flags = fcntl(fd, F_GETFL);
+    if (flags != -1) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+#endif
+
 static int
 start_talk_thread(ChildMonitor *self) {
     if (talk_thread_started) return 0;
     if (!init_loop_data(&talk_data.loop_data, 0)) return errno;
+#ifdef _WIN32
+    if (talk_wakeup_socket < 0 && (talk_wakeup_socket = win32_socket_wakeup_create()) < 0) return errno;
+#endif
     int ret = pthread_create(&self->talk_thread, NULL, talk_loop, self);
     talk_thread_started = ret == 0;
     return ret;
@@ -2889,7 +2886,7 @@ typedef struct pollfd PollFD;
 #define nuke_socket(s)                     \
     {                                      \
         shutdown(s, SHUT_RDWR);            \
-        safe_close(s, __FILE__, __LINE__); \
+        close_socket(s);                   \
     }
 
 static id_type
@@ -2900,9 +2897,7 @@ add_peer(int peer, PeerType type) {
         Peer *p = talk_data.peers + talk_data.num_peers++;
         memset(p, 0, sizeof(Peer));
         p->fd = peer;
-        // MSG_DONTWAIT still blocks on macOS
-        int flags = fcntl(peer, F_GETFL);
-        if (flags != -1) fcntl(peer, F_SETFL, flags | O_NONBLOCK);
+        set_socket_nonblocking(peer);
         p->id = ++peer_id_counter;
         if (!p->id) p->id = ++peer_id_counter;
         ans = p->id;
@@ -2950,6 +2945,13 @@ accept_peer(int listen_fd, bool shutting_down, bool is_remote_control_peer, bool
         return true;
     }
     accept_error_logged = false;
+#ifdef _WIN32
+    if (verify_peer_uid && !win32_socket_peer_is_same_user(peer)) {
+        log_error("Denying access to peer because it is not running as the same user as kitty");
+        nuke_socket(peer);
+        return true;
+    }
+#else
     if (verify_peer_uid) {
         uid_t peer_uid;
         gid_t peer_gid;
@@ -2966,6 +2968,7 @@ accept_peer(int listen_fd, bool shutting_down, bool is_remote_control_peer, bool
             return true;
         }
     }
+#endif
     talk_mutex(lock);
     add_peer(peer, is_remote_control_peer ? REMOTE_CONTROL_PEER : SINGLE_INSTANCE_PEER);
     talk_mutex(unlock);
@@ -3201,7 +3204,12 @@ write_to_peer(Peer *peer) {
 
 static void
 wakeup_talk_loop(bool in_signal_handler) {
+#ifdef _WIN32
+    (void)in_signal_handler;
+    if (talk_thread_started) win32_socket_wakeup(talk_wakeup_socket);
+#else
     if (talk_thread_started) wakeup_loop(&talk_data.loop_data, in_signal_handler, "talk_loop");
+#endif
 }
 
 
@@ -3296,7 +3304,11 @@ talk_loop(void *data) {
     add_listener(talk_fd);
     add_listener(listen_fd);
 #undef add_listener
+#ifdef _WIN32
+    fds[num_listen_fds].fd = talk_wakeup_socket;
+#else
     fds[num_listen_fds].fd = talk_data.loop_data.wakeup_read_fd;
+#endif
     fds[num_listen_fds++].events = POLLIN;
 
     while (LIKELY(!self->shutting_down)) {
@@ -3339,7 +3351,11 @@ talk_loop(void *data) {
                 }
             }
             if (fds[num_listen_fds - 1].revents & POLLIN) {
+#ifdef _WIN32
+                win32_socket_drain(fds[num_listen_fds - 1].fd); // wakeup
+#else
                 drain_fd(fds[num_listen_fds - 1].fd); // wakeup
+#endif
             }
             for (size_t k = 0; k < talk_data.num_peers; k++) {
                 Peer *p = talk_data.peers + k;
@@ -3446,7 +3462,13 @@ send_response_to_peer(id_type peer_id, const char *msg, size_t msg_sz, bool is_a
     talk_mutex(unlock);
     if (wakeup) wakeup_talk_loop(false);
 }
-#endif // NO_TALK_THREAD
+#ifdef _WIN32
+#undef accept
+#undef recv
+#undef send
+#undef shutdown
+#undef poll
+#endif
 
 // }}}
 

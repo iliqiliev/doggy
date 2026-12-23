@@ -335,6 +335,16 @@ def remove_stale_unix_socket(socket_path: str) -> bool:
 def listen_on(spec: str, robust_atexit: Atexit) -> tuple[int, str]:
     import socket
 
+    if is_windows and spec.startswith('unix:'):
+        # Python on Windows has no AF_UNIX sockets, which Windows has
+        from .fast_data_types import win32_unix_listen
+
+        socket_path = spec[len('unix:'):]
+        if socket_path.startswith('@'):
+            raise ValueError('Abstract UNIX sockets are not supported on Windows, use a path')
+        fd = win32_unix_listen(socket_path)
+        robust_atexit.unlink(socket_path)
+        return fd, spec
     family, address, socket_path = parse_address_spec(spec)
     s = socket.socket(family)
     try:
@@ -355,7 +365,7 @@ def listen_on(spec: str, robust_atexit: Atexit) -> tuple[int, str]:
                 raise OSError(err.errno, f'Another process is already listening on {socket_path}') from err
             raise OSError(err.errno, f'A file that is not a socket already exists at {socket_path}') from err
         s.bind(address)
-    if family == socket.AF_UNIX and socket_path:
+    if socket_path and family == socket.AF_UNIX:  # Python on Windows has no AF_UNIX
         robust_atexit.unlink(socket_path)
     s.listen()
     if isinstance(address, tuple):  # tcp socket

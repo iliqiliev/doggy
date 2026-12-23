@@ -9,6 +9,7 @@ from types import MethodType, SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
+from kitty.constants import config_dir, is_windows
 from kitty.fast_data_types import Screen
 from kitty.os_window_size import WindowSize, WindowSizes, initial_window_size_func
 from kitty.session import get_os_window_sizing_data, parse_session, save_as_session
@@ -24,6 +25,13 @@ def fake_window_list(groups, **kw):
     ans.groups_to_save = MethodType(WindowList.groups_to_save, ans)
     return ans
 
+
+def native_path(path: str, base: str = '') -> str:
+    # A path that is absolute on POSIX is on the drive of the current
+    # directory, or of base when given, on Windows
+    if is_windows and path.startswith('/'):
+        return os.path.join(base, path) if base else os.path.abspath(path)
+    return path
 
 class TestSessions(BaseTest):
     def test_session_size_overrides_remembered_size(self) -> None:
@@ -479,7 +487,7 @@ class TestSessions(BaseTest):
                         self.ae(spec.opts.window_title, literal)
                         self.ae(spec.opts.var, ['name=' + literal])
                         self.ae(resolve_custom_file(spec.opts.logo), logo_path)
-                        self.ae([resolve_custom_file(x) for x in spec.opts.watcher], ['/watchers/w $KITTY_SESSION_TEST.py'])
+                        self.ae([resolve_custom_file(x) for x in spec.opts.watcher], [native_path('/watchers/w $KITTY_SESSION_TEST.py', config_dir)])
                         # Tab._startup() launches session windows without expanding the cwd again
                         child = Child(spec.args, spec.opts.cwd, env=get_env(spec.opts), expand_cwd=False)
                         self.ae((child.cwd, child.env['SESSION_VALUE']), (str(root / name), literal))
@@ -524,7 +532,7 @@ class TestSessions(BaseTest):
                 for args in (saved, [*saved[:2], '--hold-after-ssh', *saved[2:]]):
                     load(args)
                     kw = tab.new_window.call_args.kwargs
-                    self.ae((kw['cwd'], kw['hold'], kw['hold_after_ssh']), (cwd or '/tmp', True, False))
+                    self.ae((kw['cwd'], kw['hold'], kw['hold_after_ssh']), (native_path(cwd or '/tmp'), True, False))
         load(['launch', '--cwd=current', '--hold-after-ssh', '/bin/true'])
         self.assertTrue(tab.new_window.call_args.kwargs['hold_after_ssh'])
         with self.assertRaisesRegex(ValueError, '--hold-after-ssh can only be supplied'):
@@ -612,7 +620,7 @@ class TestSessions(BaseTest):
             for w in tab.windows:
                 assert isinstance(w.launch_spec, LaunchSpec)
                 cwds.append(w.launch_spec.opts.cwd)
-            self.ae(cwds, [tab.cwd, str(base / 'winexpanded'), os.path.expanduser('~'), 'current', '/abs$KITTY_SESSION_TEST'])
+            self.ae(cwds, [tab.cwd, str(base / 'winexpanded'), os.path.expanduser('~'), 'current', native_path('/abs$KITTY_SESSION_TEST')])
             # Other callers still get their cwd expanded by Child
             self.ae(Child(['/bin/true'], str(base / '$KITTY_SESSION_TEST')).cwd, str(base / 'expanded'))
             self.ae(Child(['/bin/true'], str(base / '$KITTY_SESSION_TEST'), expand_cwd=False).cwd, str(base / '$KITTY_SESSION_TEST'))
@@ -780,8 +788,8 @@ class TestSessions(BaseTest):
         self.ae(sum(1 for x in lines if x.startswith('launch')), 3)
         (s,) = parse_session(text, opts)
         (t,) = s.tabs
-        self.ae(t.cwd, '/home')
-        self.ae([w.launch_spec.opts.cwd for w in t.windows], [evil_cwd, evil_cwd, '/home'])
+        self.ae(t.cwd, native_path('/home'))
+        self.ae([w.launch_spec.opts.cwd for w in t.windows], [native_path(evil_cwd), native_path(evil_cwd), native_path('/home')])
         self.ae({tuple(w.launch_spec.opts.var) for w in t.windows}, {(evil_var,)})
         self.ae({w.launch_spec.opts.type for w in t.windows}, {'window'})
         # directories on other computers are never those of the tab
@@ -983,7 +991,9 @@ class TestSessions(BaseTest):
 
         # The saved state is readable only by the user and is encrypted with a key in the key store
         path = save(11)
-        self.ae((mode(base), mode(path), mode(os.path.join(path, 'scrollback', '7')), mode(os.path.join(path, 'process.json'))), (0o700, 0o700, 0o600, 0o600))
+        if not is_windows:  # where files are private by the ACLs of the profile of the user
+            modes = mode(base), mode(path), mode(os.path.join(path, 'scrollback', '7')), mode(os.path.join(path, 'process.json'))
+            self.ae(modes, (0o700, 0o700, 0o600, 0o600))
         self.ae(list(ks.keys), [read_key_id(path)])
         for name, plaintext in (('process.json', b'SECRET_VAR'), ('session.kitty-session', b'launch'), ('scrollback/7', b'seven')):
             self.assertNotIn(plaintext, raw(path, name))
@@ -1098,7 +1108,9 @@ class TestSessions(BaseTest):
 
         # Without a key store, as on Linux, snapshots are not encrypted and are readable only by the user
         path = save_snapshot(base, 31, session, {7: b'seven'}, state, None)
-        self.ae((read_key_id(path), mode(path), mode(os.path.join(path, 'process.json'))), ('', 0o700, 0o600))
+        self.ae(read_key_id(path), '')
+        if not is_windows:
+            self.ae((mode(path), mode(os.path.join(path, 'process.json'))), (0o700, 0o600))
         self.assertIn(b'SECRET_VAR', raw(path, 'process.json'))
         (snapshot,) = claim_snapshots(base, 1, None, alive.__contains__)
         self.ae(snapshot.process_state[:3], state[:3])

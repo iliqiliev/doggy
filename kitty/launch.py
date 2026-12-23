@@ -14,7 +14,7 @@ from .child import BaseChild
 from .cli import parse_args
 from .cli_stub import LaunchCLIOptions
 from .clipboard import set_clipboard_string, set_primary_selection
-from .constants import is_wayland
+from .constants import is_wayland, is_windows
 from .domains import DomainWindow, address_of_domain, is_remote_domain
 from .fast_data_types import (
     COLOR_LAYER_WINDOW,
@@ -1868,7 +1868,11 @@ def clone_and_launch(msg: str, window: Window) -> None:
     env_to_serialize = c.env or {}
     if env_to_serialize.get('PATH') and env_to_serialize.get('VIRTUAL_ENV'):
         # only pass VIRTUAL_ENV if it is currently active
-        if f'{env_to_serialize["VIRTUAL_ENV"]}/bin' not in env_to_serialize['PATH'].split(os.pathsep):
+        if is_windows:  # where venvs have their programs in Scripts
+            venv_bin = os.path.normcase(os.path.join(env_to_serialize['VIRTUAL_ENV'], 'Scripts'))
+            if venv_bin not in map(os.path.normcase, env_to_serialize['PATH'].split(os.pathsep)):
+                del env_to_serialize['VIRTUAL_ENV']
+        elif f'{env_to_serialize["VIRTUAL_ENV"]}/bin' not in env_to_serialize['PATH'].split(os.pathsep):
             del env_to_serialize['VIRTUAL_ENV']
     env_to_serialize['KITTY_CLONE_SOURCE_STRATEGIES'] = ',' + ','.join(get_options().clone_source_strategies) + ','
     is_clone_launch = serialize_env(c.shell, env_to_serialize)

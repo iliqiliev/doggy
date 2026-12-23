@@ -265,6 +265,13 @@ def fish_serialize_env(env: dict[str, str]) -> str:
     return '\n'.join(ans)
 
 
+def powershell_serialize_env(env: dict[str, str]) -> str:
+    ans = []
+    for k, v in env.items():
+        ans.append(f'Set-Item -LiteralPath {as_powershell_str_literal("Env:" + k)} -Value {as_powershell_str_literal(v)}')
+    return '\n'.join(ans)
+
+
 ENV_MODIFIERS = {
     'fish': setup_fish_env,
     'zsh': setup_zsh_env,
@@ -277,6 +284,8 @@ ENV_SERIALIZERS: dict[str, Callable[[dict[str, str]], str]] = {
     'zsh': posix_serialize_env,
     'bash': posix_serialize_env,
     'fish': fish_serialize_env,
+    'powershell': powershell_serialize_env,
+    'pwsh': powershell_serialize_env,
 }
 
 QUOTERES = {'fish': as_fish_str_literal, 'powershell': as_powershell_str_literal, 'pwsh': as_powershell_str_literal}

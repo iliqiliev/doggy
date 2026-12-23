@@ -1074,7 +1074,8 @@ def win32_unix_send(path: str, data: bytes) -> None:
     pass
 
 def spawn_in_conpty(
-    exe: str | None, cwd: str | None, argv: tuple[str, ...], env: tuple[str, ...], cols: int, rows: int, stdin_handle: int = 0
+    exe: str | None, cwd: str | None, argv: tuple[str, ...], env: tuple[str, ...], cols: int, rows: int, stdin_handle: int = 0,
+    extra_handle: int = 0,
 ) -> tuple[int, int]:
     pass
 

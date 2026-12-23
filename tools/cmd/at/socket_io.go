@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strconv"
 	"time"
 
@@ -164,15 +163,9 @@ func do_socket_io(io_data *rc_io_data) (serialized_response []byte, err error) {
 	var conn net.Conn
 	if global_options.to_network == "fd" {
 		fd, _ := strconv.Atoi(global_options.to_address)
-		if err != nil {
-			return nil, err
-		}
-		f := os.NewFile(uintptr(fd), "fd:"+global_options.to_address)
-		conn, err = net.FileConn(f)
-		if err != nil {
+		if conn, err = conn_from_fd(fd, "fd:"+global_options.to_address); err != nil {
 			return nil, fmt.Errorf("Failed to open a socket for the remote control file descriptor: %d with error: %w", fd, err)
 		}
-		defer f.Close()
 	} else {
 		conn, err = net.Dial(global_options.to_network, global_options.to_address)
 		if err != nil {

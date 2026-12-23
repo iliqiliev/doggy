@@ -9,7 +9,7 @@ from contextlib import suppress
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, ContextManager, Deque, NamedTuple, Optional, cast
 
-from kitty.constants import kitten_exe, running_in_kitty
+from kitty.constants import is_windows, kitten_exe, running_in_kitty
 from kitty.fast_data_types import monotonic, safe_pipe
 from kitty.types import DecoratedFunc, ParsedShortcut
 from kitty.typing_compat import (
@@ -74,11 +74,13 @@ class KittenUI:
             if not self.to:
                 raise ValueError('Remote control not enabled, this kitten should be run via a map in kitty.conf, not from the command line')
             self.rc_fd = int(self.to.partition(':')[-1])
-            os.set_inheritable(self.rc_fd, False)
+            self.set_rc_fd_inheritable(False)
         if (self.remote_control_password or self.remote_control_password == '') and not self.password:
             import socket
 
-            with socket.fromfd(self.rc_fd, socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            # On Windows the socket is a handle, from socket.socketpair()
+            family = socket.AF_INET if is_windows else socket.AF_UNIX
+            with socket.fromfd(self.rc_fd, family, socket.SOCK_STREAM) as s:
                 data = s.recv(256)
             if not data.endswith(b'\n'):
                 raise Exception(f'The remote control password was invalid: {data!r}')
@@ -88,14 +90,20 @@ class KittenUI:
         self.initialize()
         return self.func(args)
 
+    def set_rc_fd_inheritable(self, inheritable: bool) -> None:
+        if is_windows:  # a socket handle, see Boss.add_fd_based_remote_control()
+            os.set_handle_inheritable(self.rc_fd, inheritable)
+        else:
+            os.set_inheritable(self.rc_fd, inheritable)
+
     def allow_indiscriminate_remote_control(self, enable: bool = True) -> None:
         if self.rc_fd > -1:
             if enable:
-                os.set_inheritable(self.rc_fd, True)
+                self.set_rc_fd_inheritable(True)
                 if self.password:
                     os.environ['KITTY_RC_PASSWORD'] = self.password
             else:
-                os.set_inheritable(self.rc_fd, False)
+                self.set_rc_fd_inheritable(False)
                 if self.password:
                     os.environ.pop('KITTY_RC_PASSWORD', None)
 
@@ -103,6 +111,8 @@ class KittenUI:
         if not self.allow_remote_control:
             raise ValueError('Remote control is not enabled, remember to use allow_remote_control=True')
         prefix = [kitten_exe(), '@']
+        if is_windows:
+            return self.remote_control_on_windows(prefix, cmd, **kw)
         r = -1
         pass_fds = list(kw.get('pass_fds') or [])
         try:
@@ -135,6 +145,34 @@ class KittenUI:
             if r > -1:
                 os.close(r)
 
+
+    def remote_control_on_windows(self, prefix: list[str], cmd: str | Sequence[str], **kw: Any) -> Any:
+        # Only handles can be inherited, the socket and the standard ones, so
+        # the password is passed in the environment of kitten
+        import subprocess
+
+        if isinstance(cmd, str):
+            cmd = ' '.join(prefix)
+        else:
+            cmd = prefix + list(cmd)
+        if self.password and self.rc_fd > -1:
+            env = dict(kw.get('env') or os.environ)
+            env['KITTY_RC_PASSWORD'] = self.password
+            kw['env'] = env
+            if isinstance(cmd, list):
+                cmd[2:2] = ['--use-password', 'always']
+        kw.pop('pass_fds', None)
+        if self.rc_fd > -1:
+            si = kw.get('startupinfo') or subprocess.STARTUPINFO()
+            handles = list(si.lpAttributeList.get('handle_list', ()))
+            si.lpAttributeList['handle_list'] = handles + [self.rc_fd]
+            kw['startupinfo'] = si
+            self.set_rc_fd_inheritable(True)
+        try:
+            return subprocess.run(cmd, **kw)
+        finally:
+            if self.rc_fd > -1:
+                self.set_rc_fd_inheritable(False)
 
 def kitten_ui(
     allow_remote_control: bool = KittenUI.allow_remote_control,

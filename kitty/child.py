@@ -929,8 +929,10 @@ class Child(BaseChild):
         stdin, self.stdin = self.stdin, None
         # The size is set when the window is laid out, before the child is
         # told that the terminal is ready on other platforms
+        # The socket handle for remote control, see Boss.add_fd_based_remote_control()
+        rc_handle = max(0, self.remote_control_fd)
         if stdin is None:
-            pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24)
+            pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, 0, rc_handle)
         else:
             import msvcrt
 
@@ -938,7 +940,7 @@ class Child(BaseChild):
             try:
                 stdin_handle = msvcrt.get_osfhandle(stdin_read_fd)
                 os.set_handle_inheritable(stdin_handle, True)
-                pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, stdin_handle)
+                pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, stdin_handle, rc_handle)
             except BaseException:
                 os.close(stdin_write_fd)
                 raise

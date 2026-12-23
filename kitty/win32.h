@@ -86,11 +86,12 @@ int win32_pipe_close(int fd);
 // pty_fd, or -1 with errno set. When the child exits SIGCHLD is raised, see
 // win32_raise_signal(), and the exit is reported by win32_reap_child().
 // stdin_handle, when not NULL, is an inheritable handle that becomes the standard
-// input of the child, its output still goes to ConPTY. It is the only handle
-// the child inherits.
+// input of the child, its output still goes to ConPTY. extra_handle, when not
+// NULL, is another inheritable handle for the child, such as the socket for
+// remote control. These are the only handles the child inherits.
 pid_t win32_spawn(
     const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, void *stdin_handle,
-    int *pty_fd);
+    void *extra_handle, int *pty_fd);
 typedef struct {
     unsigned long pid;
     wchar_t name[260]; // of the executable

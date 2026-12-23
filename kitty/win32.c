@@ -813,7 +813,7 @@ free_spawn_data(SpawnData *d) {
 pid_t
 win32_spawn(
     const char *exe, const char *const *argv, const char *cwd, const char *const *env, unsigned cols, unsigned rows, void *stdin_handle,
-    int *pty_fd) {
+    void *extra_handle, int *pty_fd) {
     InitOnceExecuteOnce(&conpty_once, load_conpty, NULL, NULL);
     if (!conpty.create) {
         set_error_message("Failed to load conpty\\conpty.dll", conpty.error);
@@ -861,17 +861,22 @@ win32_spawn(
     CloseHandle(d.their_output);
     d.their_input = d.their_output = NULL;
 
+    HANDLE inherited[2];
+    DWORD num_inherited = 0;
+    if (stdin_handle) inherited[num_inherited++] = stdin_handle;
+    if (extra_handle) inherited[num_inherited++] = extra_handle;
     STARTUPINFOEXW si = {.StartupInfo.cb = sizeof(si)};
     // So that the child does not get the standard handles of kitty. When
-    // all three are invalid, the child gets handles to ConPTY for all of
-    // them, otherwise only for the NULL ones, the invalid ones stay invalid
+    // no handles are inherited and all three are invalid, the child gets
+    // handles to ConPTY for all of them. When handles are inherited it gets
+    // them only for the NULL ones, the invalid ones stay invalid.
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
-    if (stdin_handle) {
+    if (num_inherited) {
         si.StartupInfo.hStdInput = stdin_handle;
         si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = NULL;
     }
-    const DWORD num_attrs = stdin_handle ? 2 : 1;
+    const DWORD num_attrs = num_inherited ? 2 : 1;
     SIZE_T sz = 0;
     InitializeProcThreadAttributeList(NULL, num_attrs, 0, &sz);
     if (!(d.attrs = malloc(sz)) || !InitializeProcThreadAttributeList(d.attrs, num_attrs, 0, &sz)) {
@@ -884,15 +889,15 @@ win32_spawn(
         win32_pipe_close(fd);
         fail("UpdateProcThreadAttribute() failed", GetLastError(), EIO);
     }
-    // Of the handles of kitty, only the standard input is inherited
-    if (stdin_handle && !UpdateProcThreadAttribute(d.attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &stdin_handle, sizeof(stdin_handle), NULL, NULL)) {
+    // Of the handles of kitty, only these are inherited
+    if (num_inherited && !UpdateProcThreadAttribute(d.attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, num_inherited * sizeof(HANDLE), NULL, NULL)) {
         win32_pipe_close(fd);
         fail("UpdateProcThreadAttribute() failed", GetLastError(), EIO);
     }
     si.lpAttributeList = d.attrs;
     PROCESS_INFORMATION pi = {0};
     if (!CreateProcessW(
-            d.exe, d.cmdline.data, NULL, NULL, stdin_handle != NULL, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env ? d.env.data : NULL,
+            d.exe, d.cmdline.data, NULL, NULL, num_inherited > 0, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, env ? d.env.data : NULL,
             d.cwd, &si.StartupInfo, &pi)) {
         const DWORD code = GetLastError();
         win32_pipe_close(fd);

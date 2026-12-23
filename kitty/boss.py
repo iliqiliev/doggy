@@ -3931,6 +3931,21 @@ class Boss:
 
     def add_fd_based_remote_control(self, remote_control_passwords: dict[str, Sequence[str]] | None = None, initial_data: bytes = b'') -> socket.socket:
         local, remote = socket.socketpair()
+        if is_windows:
+            # Sockets are handles, not file descriptors, on Windows, the child
+            # gets the handle of remote, see Child.fork_in_conpty() and
+            # run_background_process()
+            remote.set_inheritable(True)
+            if initial_data:
+                local.send(initial_data)
+            lfd = local.detach()
+            try:
+                peer_id = self.child_monitor.inject_peer(lfd)
+            except Exception:
+                remote.close()
+                raise
+            self.peer_data_map[peer_id] = remote_control_passwords
+            return remote
         os.set_inheritable(remote.fileno(), True)
         if initial_data:
             local.send(initial_data)
@@ -3991,7 +4006,18 @@ class Boss:
 
             def run(stdin: int | None, stdout: int | None, stderr: int | None) -> None:
                 try:
-                    p = subprocess.Popen(cmd, env=env, cwd=cwd, preexec_fn=clear_handled_signals, pass_fds=pass_fds, stdin=stdin, stdout=stdout, stderr=stderr)
+                    if is_windows:
+                        # There are no signal handlers to clear and only
+                        # handles can be inherited, of the file descriptors
+                        # only the standard ones are inherited
+                        si = subprocess.STARTUPINFO(lpAttributeList={'handle_list': [remote.fileno()]}) if allow_remote_control else None
+                        p = subprocess.Popen(
+                            cmd, env=env, cwd=cwd, stdin=stdin, stdout=stdout, stderr=stderr, startupinfo=si,
+                            # without a console window of its own for console programs
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                    else:
+                        p = subprocess.Popen(
+                            cmd, env=env, cwd=cwd, preexec_fn=clear_handled_signals, pass_fds=pass_fds, stdin=stdin, stdout=stdout, stderr=stderr)
                     if notify_on_death:
                         self.background_process_death_notify_map[p.pid] = notify_on_death
                         monitor_pid(p.pid)

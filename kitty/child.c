@@ -44,8 +44,8 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     const char *exe, *cwd;
     PyObject *argv_p, *env_p;
     unsigned int cols, rows;
-    unsigned long long stdin_handle = 0;
-    if (!PyArg_ParseTuple(args, "zzO!O!II|K", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows, &stdin_handle)) return NULL;
+    unsigned long long stdin_handle = 0, extra_handle = 0;
+    if (!PyArg_ParseTuple(args, "zzO!O!II|KK", &exe, &cwd, &PyTuple_Type, &argv_p, &PyTuple_Type, &env_p, &cols, &rows, &stdin_handle, &extra_handle)) return NULL;
     const char **argv = string_list(argv_p);
     if (!argv) return NULL;
     const char **env = string_list(env_p);
@@ -56,7 +56,7 @@ spawn_in_conpty(PyObject *self UNUSED, PyObject *args) {
     int pty_fd = -1;
     pid_t pid;
     Py_BEGIN_ALLOW_THREADS;
-    pid = win32_spawn(exe, argv, cwd, env, cols, rows, (void *)(uintptr_t)stdin_handle, &pty_fd);
+    pid = win32_spawn(exe, argv, cwd, env, cols, rows, (void *)(uintptr_t)stdin_handle, (void *)(uintptr_t)extra_handle, &pty_fd);
     Py_END_ALLOW_THREADS;
     free(argv);
     free(env);
@@ -177,9 +177,10 @@ static PyMethodDef module_methods[] = {
      "win32_descendants(pid) -> [(pid, name of the executable), ...]\n\n"
      "The processes started by the process with this pid and by those they started, parents before children."},
     {"spawn_in_conpty", (PyCFunction)spawn_in_conpty, METH_VARARGS,
-     "spawn_in_conpty(exe, cwd, argv, env, cols, rows, stdin_handle=0) -> (pid, pty_fd)\n\n"
+     "spawn_in_conpty(exe, cwd, argv, env, cols, rows, stdin_handle=0, extra_handle=0) -> (pid, pty_fd)\n\n"
      "Run exe, or argv[0] when exe is None, in a new ConPTY. pty_fd is for the ChildMonitor.\n"
-     "stdin_handle, an inheritable handle, is the standard input of the child when not 0."},
+     "stdin_handle, an inheritable handle, is the standard input of the child when not 0.\n"
+     "extra_handle, another inheritable handle, is inherited by the child when not 0."},
     {NULL, NULL, 0, NULL} /* Sentinel */
 };
 

@@ -519,24 +519,30 @@ inject_peer(PyObject *s, PyObject *a) {
         PyErr_Format(PyExc_ValueError, "Invalid peer fd: %d", fd);
         return NULL;
     }
+#ifdef _WIN32
+#define close_peer_fd() win32_socket_close(fd)  // a socket, see Boss.add_fd_based_remote_control()
+#else
+#define close_peer_fd() safe_close(fd, __FILE__, __LINE__)
+#endif
     const int err = start_talk_thread(self);
     if (err != 0) {
-        safe_close(fd, __FILE__, __LINE__);
+        close_peer_fd();
         errno = err;
         return PyErr_SetFromErrno(PyExc_OSError);
     }
     int fds[2] = {0};
     if (!self_pipe(fds, false)) {
-        safe_close(fd, __FILE__, __LINE__);
+        close_peer_fd();
         return PyErr_SetFromErrno(PyExc_OSError);
     }
     if (!add_peer_to_injection_queue(fd, fds[1], is_domain ? DOMAIN_PEER : REMOTE_CONTROL_PEER)) {
-        safe_close(fd, __FILE__, __LINE__);
+        close_peer_fd();
         safe_close(fds[0], __FILE__, __LINE__);
         safe_close(fds[1], __FILE__, __LINE__);
         PyErr_SetString(PyExc_RuntimeError, "Too many peers waiting to be injected");
         return NULL;
     }
+#undef close_peer_fd
     wakeup_talk_loop(false);
     id_type peer_id = 0;
     bool ok = simple_read_from_pipe(fds[0], &peer_id, sizeof(peer_id));

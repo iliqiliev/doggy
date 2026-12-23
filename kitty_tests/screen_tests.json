@@ -1853,7 +1853,7 @@
       {"comment": "OSC 6 is ignored", "input": "\\x1b]6;file://host/x\\a", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": ""}},
       {"comment": "ConEmu's OSC 9;9 reports a path, which becomes a kitty-shell-cwd URL", "input": "\\x1b]9;9;/x/y z\\x1b\\\\", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": "kitty-shell-cwd:///x/y z"}},
       {"comment": "The path can be quoted", "input": "\\x1b]9;9;\\\"/q/r\\\"\\a", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": "kitty-shell-cwd:///q/r"}},
-      {"comment": "Relative and Windows paths are ignored", "input": "\\x1b]9;9;C:\\\\x\\a", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": "kitty-shell-cwd:///q/r"}},
+      {"comment": "Relative paths are ignored, Windows paths are too except on Windows, see test_cwd_change_notification", "input": "\\x1b]9;9;x\\\\y\\a", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": "kitty-shell-cwd:///q/r"}},
       {"input": "\\x1b]9;9;\\a", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": "kitty-shell-cwd:///q/r"}},
       {"input": "\\x1b]9;9;\\\"\\\"\\a", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": "kitty-shell-cwd:///q/r"}},
       {"input": "\\x1b]9;9;\\\"\\a", "written": "", "clear_callbacks": true, "state": {"last_reported_cwd": "kitty-shell-cwd:///q/r"}},

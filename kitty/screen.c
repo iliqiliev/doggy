@@ -6710,13 +6710,18 @@ process_cwd_notification(Screen *self, unsigned int code, const char *data, size
         }
         if (!sz) return;
         bool is_absolute = data[0] == '/'; // only absolute paths are meaningful
+        // The URL has no host, so a path that does not start with / gets one,
+        // as in file:///C:/path, see path_from_osc7_url()
+        const char *prefix = "kitty-shell-cwd://";
 #ifdef _WIN32
         // On Windows, also Windows paths: C:\path, C:/path or \\server\share\path
-        if (sz > 2 && ((isalpha((unsigned char)data[0]) && data[1] == ':' && (data[2] == '\\' || data[2] == '/')) || (data[0] == '\\' && data[1] == '\\'))) is_absolute = true;
+        if (sz > 2 && ((isalpha((unsigned char)data[0]) && data[1] == ':' && (data[2] == '\\' || data[2] == '/')) || (data[0] == '\\' && data[1] == '\\'))) {
+            is_absolute = true;
+            prefix = "kitty-shell-cwd:///";
+        }
 #endif
         if (!is_absolute) return;
-        static const char prefix[] = "kitty-shell-cwd://";
-        const size_t psz = sizeof(prefix) - 1;
+        const size_t psz = strlen(prefix);
         char *url = malloc(psz + sz);
         if (!url) {
             log_error("Out of memory processing OSC 9;9 cwd report");

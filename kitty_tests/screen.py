@@ -6,6 +6,7 @@ import re
 import tempfile
 import time
 
+from kitty.constants import is_windows
 from kitty.fast_data_types import (
     SCROLL_LINE,
     VT_PARSER_BUFFER_SIZE,
@@ -2442,15 +2443,24 @@ class TestScreen(BaseTest):
         self.ae(s.last_reported_cwd, b'kitty-shell-cwd:///x/y z')
         parse_bytes(s, b'\x1b]9;9;"/q/r"\x07')
         self.ae(s.last_reported_cwd, b'kitty-shell-cwd:///q/r')
-        # relative and windows paths are ignored
+        # relative paths are ignored, and Windows paths except on Windows
         parse_bytes(s, b'\x1b]9;9;C:\\x\x07')
         parse_bytes(s, b'\x1b]9;9;\x07')
-        self.ae(c.cwd_changes, [b'kitty-shell-cwd:///x/y z', b'kitty-shell-cwd:///q/r'])
+        expected = [b'kitty-shell-cwd:///x/y z', b'kitty-shell-cwd:///q/r']
+        if is_windows:
+            expected.append(b'kitty-shell-cwd:///C:\\x')
+            self.ae(path_from_osc7_url(s.last_reported_cwd), 'C:\\x')
+            parse_bytes(s, b'\x1b]9;9;C:/a/b\x07')
+            self.ae(path_from_osc7_url(s.last_reported_cwd), 'C:/a/b')
+            parse_bytes(s, b'\x1b]9;9;\\\\srv\\share\x07')
+            self.ae(path_from_osc7_url(s.last_reported_cwd), '\\\\srv\\share')
+            expected += [b'kitty-shell-cwd:///C:/a/b', b'kitty-shell-cwd:///\\\\srv\\share']
+        self.ae(c.cwd_changes, expected)
         self.ae(c.notifications, [])
         # other OSC 9 payloads still go to desktop_notify
         parse_bytes(s, b'\x1b]9;hello\x07')
         self.ae(c.notifications, [(9, 'hello')])
-        self.ae(path_from_osc7_url(s.last_reported_cwd), '/q/r')
+        self.ae(path_from_osc7_url(s.last_reported_cwd), '\\\\srv\\share' if is_windows else '/q/r')
         for x in ('1;10', '2;msg', '5', '9;9;/a', '12', '10;1'):
             self.assertTrue(is_conemu_osc9_command(x), x)
         for x in ('hello', '13;x', '0;x', '1x', '', '42'):

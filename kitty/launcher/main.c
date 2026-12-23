@@ -460,6 +460,88 @@ offset_for_plus_subcommand(int argc, char **argv, const char *name) {
     return offset;
 }
 
+#ifdef _WIN32
+// Appends arg to the command line in ans, quoted as CommandLineToArgvW() and
+// the C runtime parse it
+static void
+append_quoted_arg(char **ans, size_t *len, size_t *cap, const char *arg) {
+    const size_t needed = *len + 2 * strlen(arg) + 4;
+    if (needed > *cap) {
+        *cap = needed * 2;
+        if (!(*ans = realloc(*ans, *cap))) {
+            fprintf(stderr, "Out of memory\n");
+            exit(1);
+        }
+    }
+    char *p = *ans + *len;
+    if (*len) *p++ = ' ';
+    const bool needs_quotes = !*arg || strpbrk(arg, " \t\n\v\"") != NULL;
+    if (!needs_quotes) {
+        p = stpcpy(p, arg);
+    } else {
+        *p++ = '"';
+        size_t backslashes = 0;
+        for (const char *c = arg; *c; c++) {
+            if (*c == '\\') {
+                backslashes++;
+                continue;
+            }
+            // Backslashes are literal, unless followed by a quote
+            for (size_t i = 0; i < (*c == '"' ? 2 * backslashes + 1 : backslashes); i++) *p++ = '\\';
+            backslashes = 0;
+            *p++ = *c;
+        }
+        // Before the closing quote, they are doubled
+        for (size_t i = 0; i < 2 * backslashes; i++) *p++ = '\\';
+        *p++ = '"';
+    }
+    *p = 0;
+    *len = p - *ans;
+}
+
+static HANDLE
+inheritable_file(const char *path, DWORD access, DWORD disposition) {
+    SECURITY_ATTRIBUTES sa = {.nLength = sizeof(sa), .bInheritHandle = TRUE};
+    HANDLE ans =
+        CreateFileA(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (ans == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "Failed to open %s for --detach with error: %lu\n", path, GetLastError());
+        exit(1);
+    }
+    return ans;
+}
+
+// Runs kitty.exe, the GUI program, with the same arguments as a process of
+// its own, with no console, and exits. Its output goes to detached_log.
+static void
+detach_on_windows(int argc, char **argv, const char *detached_log, bool keep_stdin) {
+    char exe[PATH_MAX + 8] = {0};
+    if (!read_exe_path(exe, PATH_MAX)) exit(1);
+    const size_t n = strlen(exe);
+    if (n > 4 && strcasecmp(exe + n - 4, ".com") == 0) memcpy(exe + n - 4, ".exe", 4);
+    char *cmdline = NULL;
+    size_t len = 0, cap = 0;
+    for (int i = 0; i < argc; i++) append_quoted_arg(&cmdline, &len, &cap, argv[i]);
+    HANDLE in = INVALID_HANDLE_VALUE;
+    if (keep_stdin) {
+        // The session is read from it
+        if (!DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_INPUT_HANDLE), GetCurrentProcess(), &in, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+            fprintf(stderr, "Failed to pass STDIN on for --detach with error: %lu\n", GetLastError());
+            exit(1);
+        }
+    } else in = inheritable_file("NUL", GENERIC_READ, OPEN_EXISTING);
+    HANDLE out = inheritable_file(detached_log && detached_log[0] ? detached_log : "NUL", FILE_APPEND_DATA | SYNCHRONIZE, OPEN_ALWAYS);
+    STARTUPINFOA si = {.cb = sizeof(si), .dwFlags = STARTF_USESTDHANDLES, .hStdInput = in, .hStdOutput = out, .hStdError = out};
+    PROCESS_INFORMATION pi = {0};
+    setenv("KITTY_EXEC_FOR_DETACH", "windows", 1);
+    if (!CreateProcessA(exe, cmdline, NULL, NULL, TRUE, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, NULL, NULL, &si, &pi)) {
+        fprintf(stderr, "Failed to run %s for --detach with error: %lu\n", exe, GetLastError());
+        exit(1);
+    }
+    exit(0);
+}
+#endif
+
 // full_argc/full_argv are the complete command line, used to re-exec on
 // --detach. They differ from cli_spec->original_argv for +kitten panel, where
 // original_argv starts at "panel", not at the executable.
@@ -504,6 +586,10 @@ handle_fast_commandline(CLISpec *cli_spec, const char *instance_group_prefix, in
     const char *ekfd = getenv("KITTY_EXEC_FOR_DETACH");
     bool is_exec_for_detach = ekfd && strcmp(getenv("KITTY_EXEC_FOR_DETACH"), pid_str) == 0;
     if (is_exec_for_detach) unsetenv("KITTY_EXEC_FOR_DETACH");
+#elif defined(_WIN32)
+    const char *ekfd = getenv("KITTY_EXEC_FOR_DETACH");
+    bool is_exec_for_detach = ekfd && strcmp(ekfd, "windows") == 0;
+    if (is_exec_for_detach) unsetenv("KITTY_EXEC_FOR_DETACH");
 #else
     bool is_exec_for_detach = false;
 #endif
@@ -517,9 +603,9 @@ handle_fast_commandline(CLISpec *cli_spec, const char *instance_group_prefix, in
             exit(0);
         } else {
 #ifdef _WIN32
-            // TODO: re-run kitty as a detached process
-            fprintf(stderr, "--detach is not yet supported on Windows\n");
-            exit(1);
+            detach_on_windows(
+                full_argc, full_argv, detached_log,
+                opts.session && ((opts.session[0] == '-' && opts.session[1] == 0) || strcmp(opts.session, "/dev/stdin") == 0));
 #else
             int fds[2] = {0};
             if (pipe(fds) == -1) {

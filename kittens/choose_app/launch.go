@@ -184,6 +184,9 @@ type launchers struct {
 	// If true, the exit status returned by wait is used as the exit status,
 	// and applications whose exit status is not available cannot be opened.
 	use_exit_status bool
+	// Opens a file or URL with the application of a class, a ProgID of the
+	// registry, on Windows. shell_open_with_class() if nil.
+	shell_open func(class, target string) error
 }
 
 // exit_status_unavailable returns the error for opening an application whose
@@ -228,6 +231,22 @@ func launch(settings *Settings, db *AppDatabase, choice Choice, targets []Target
 			}
 			fmt.Fprintf(os.Stderr, "Warning: %s, running it with its Exec line instead\n", aerr)
 		}
+	}
+	if e.shell_class != "" {
+		if waiting {
+			if l.use_exit_status {
+				return exit_status_unavailable(e, "it can only be started by Windows")
+			}
+			fmt.Fprintf(os.Stderr, "Warning: %s can only be started by Windows, so cannot wait for it to exit\n", e.Name)
+		}
+		open := utils.IfElse(l.shell_open != nil, l.shell_open, shell_open_with_class)
+		var errs []error
+		for _, t := range targets {
+			if err := open(e.shell_class, t.as_path()); err != nil {
+				errs = append(errs, fmt.Errorf("failed to open %s with %s: %w", t.as_path(), e.Name, err))
+			}
+		}
+		return errors.Join(errs...)
 	}
 	cmds, err := e.Commands(targets...)
 	if err != nil {

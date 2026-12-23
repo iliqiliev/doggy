@@ -1,6 +1,6 @@
 // License: GPLv3 Copyright: 2026, Kovid Goyal, <kovid at kovidgoyal.net>
 
-//go:build !darwin
+//go:build !darwin && !windows
 
 package choose_app
 

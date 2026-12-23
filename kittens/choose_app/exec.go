@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -96,9 +97,13 @@ func NewTarget(path_or_url string) (Target, error) {
 	if u := url_for_target(path_or_url); u != nil {
 		if u.Scheme == "file" {
 			if u.Host != "" && u.Host != "localhost" {
+				if runtime.GOOS == "windows" {
+					// a file on a share, \\server\share\path
+					return Target{Path: `\\` + u.Host + filepath.FromSlash(u.Path)}, nil
+				}
 				return Target{}, fmt.Errorf("file URLs on remote hosts are not supported: %s", path_or_url)
 			}
-			return Target{Path: u.Path}, nil
+			return Target{Path: path_of_file_url(u.Path)}, nil
 		}
 		return Target{URL: path_or_url}, nil
 	}
@@ -121,7 +126,28 @@ func (t Target) as_url() string {
 		return t.URL
 	}
 	u := url.URL{Scheme: "file", Path: t.Path}
+	if runtime.GOOS == "windows" {
+		// file:///C:/a/b and file://server/share/b
+		p := filepath.ToSlash(t.Path)
+		if host, rest, found := strings.Cut(strings.TrimPrefix(p, "//"), "/"); strings.HasPrefix(p, "//") && found {
+			u.Host, u.Path = host, "/"+rest
+		} else {
+			u.Path = "/" + strings.TrimPrefix(p, "/")
+		}
+	}
 	return u.String()
+}
+
+// path_of_file_url returns the local path of the path of a file URL, on
+// Windows /C:/a/b is C:\a\b
+func path_of_file_url(p string) string {
+	if runtime.GOOS != "windows" {
+		return p
+	}
+	if len(p) > 2 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
 }
 
 func (t Target) String() string { return t.as_url() }

@@ -46,6 +46,10 @@ type DesktopEntry struct {
 	// The path to the application bundle on macOS, which is opened with
 	// LaunchServices instead of running Exec
 	bundle_path string
+	// The ProgID of the registry on Windows for applications that have no
+	// command line, such as packaged applications, which are opened with
+	// ShellExecuteEx() instead of running Exec
+	shell_class string
 }
 
 // IDWithoutSuffix returns the desktop file id without the .desktop suffix,

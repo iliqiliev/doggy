@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 func TestDesktopEntryParsing(t *testing.T) {
@@ -182,6 +183,10 @@ func TestDesktopEntryExec(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		// a path relative to the current directory of drive A
 		delete(cases, "a:b.txt")
+		cases["file:///x%20y/z"] = Target{Path: `\x y\z`}
+		cases["file://localhost/x"] = Target{Path: `\x`}
+		cases["file:///C:/a%20b/c"] = Target{Path: `C:\a b\c`}
+		cases["file://server/share/x"] = Target{Path: `\\server\share\x`}
 	}
 	for q, expected := range cases {
 		actual, err := NewTarget(q)
@@ -192,7 +197,8 @@ func TestDesktopEntryExec(t *testing.T) {
 			t.Errorf("Incorrect target for %#v: %#v != %#v", q, expected, actual)
 		}
 	}
-	for _, q := range []string{"", "file://remote/x"} {
+	// remote hosts are shares on Windows
+	for _, q := range utils.IfElse(runtime.GOOS == "windows", []string{""}, []string{"", "file://remote/x"}) {
 		if _, err := NewTarget(q); err == nil {
 			t.Errorf("Creating target for %#v did not fail", q)
 		}

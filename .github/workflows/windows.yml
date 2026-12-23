@@ -1,0 +1,154 @@
+name: Windows
+# Cross compiles kitty for Windows with MinGW-w64, as described in windows/Makefile and
+# windows/bundle.py, tests that it starts on Windows and publishes the zip of it. Pushes to
+# the windows branch replace the assets of the windows-latest pre-release.
+on:
+    push:
+        branches: [windows]
+        tags: ['windows-v*']
+    pull_request:
+        paths:
+            - 'windows/**'
+            - '.github/workflows/windows.yml'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: windows-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    build:
+        name: Build
+        runs-on: ubuntu-latest
+        # The same tools as the image used to develop the port
+        container: archlinux:latest
+        env:
+            WINEDEBUG: -all
+            WINEPREFIX: /tmp/wineprefix
+            GOFLAGS: -modcacherw
+        steps:
+          - name: Install the cross compiler and Wine
+            run: |
+                sed -i 's/^#\[multilib\]/[multilib]/; /^\[multilib\]/{n;s/^#//}' /etc/pacman.conf
+                pacman -Syu --noconfirm --needed mingw-w64-gcc mingw-w64-winpthreads wine make pkgconf python git zip unzip tar xz zstd
+
+          - name: Checkout source code
+            uses: actions/checkout@v7.0.1
+            with:
+              fetch-depth: 10
+              persist-credentials: false
+
+          - name: Trust the checkout
+            # It belongs to another user than the container, and git rev-parse HEAD gives the revision of the build
+            run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+          - name: Install Go
+            uses: actions/setup-go@v7.1.0
+            with:
+              go-version-file: go.mod
+              cache: false
+
+          - name: Cache the downloaded libraries
+            uses: actions/cache@v6.1.0
+            with:
+              path: build/windows/packages
+              key: windows-packages-${{ hashFiles('windows/fetch-deps.py') }}
+              restore-keys: windows-packages-
+
+          - name: Download the libraries, ConPTY, Mesa and shader-slang
+            run: |
+                python3 windows/fetch-deps.py | grep -v '^Downloading'
+                python3 windows/fetch-deps.py mesa | grep -v '^Downloading'
+                python3 windows/fetch-deps.py slang
+
+          - name: Build kitty
+            run: make -C windows -j"$(nproc)" fast_data_types modules launcher slangc
+
+          - name: Bundle kitty, compiling its shaders in Wine
+            run: python3 windows/bundle.py
+
+          - name: Build kitten, generating its Go code in Wine
+            run: make -C windows go-code kitten
+
+          - name: Bundle kitty with kitten
+            run: |
+                python3 windows/bundle.py
+                version=$(python3 -c 'import setup; print(".".join(map(str, setup.version)))')
+                name="kitty-${version}-windows-x64-$(git rev-parse --short HEAD)"
+                mv build/windows/kitty.zip "build/windows/$name.zip"
+                echo "ZIP_NAME=$name" >> "$GITHUB_ENV"
+
+          - name: Upload the zip
+            uses: actions/upload-artifact@v7.0.2
+            with:
+              name: ${{ env.ZIP_NAME }}
+              path: build/windows/${{ env.ZIP_NAME }}.zip
+              compression-level: 0
+              if-no-files-found: error
+
+    test:
+        name: Test on Windows
+        needs: build
+        runs-on: windows-latest
+        steps:
+          - name: Download the zip
+            uses: actions/download-artifact@v8.0.2
+            with:
+              path: dist
+              merge-multiple: true
+
+          - name: Unpack it
+            shell: pwsh
+            run: Expand-Archive -Path (Get-ChildItem dist\*.zip).FullName -DestinationPath .
+
+          - name: Run kitty and kitten
+            shell: pwsh
+            run: |
+                $ErrorActionPreference = 'Stop'
+                & .\kitty\bin\kitty.com --version
+                if ($LASTEXITCODE) { throw "kitty failed with $LASTEXITCODE" }
+                & .\kitty\bin\kitten.exe --version
+                if ($LASTEXITCODE) { throw "kitten failed with $LASTEXITCODE" }
+                # Python, the C extension and the config parser, without a window
+                & .\kitty\bin\kitty.com +runpy "from kitty.config import load_config; from kitty.fast_data_types import wcswidth; print(load_config().font_size, wcswidth('kitty'))"
+                if ($LASTEXITCODE) { throw "kitty +runpy failed with $LASTEXITCODE" }
+
+    publish:
+        name: Publish
+        needs: [build, test]
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write  # to create the release and upload its assets
+        env:
+            GH_TOKEN: ${{ github.token }}
+            GH_REPO: ${{ github.repository }}
+        steps:
+          - name: Download the zip
+            uses: actions/download-artifact@v8.0.2
+            with:
+              path: dist
+              merge-multiple: true
+
+          - name: Replace the assets of the release
+            run: |
+                if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+                    tag="${GITHUB_REF#refs/tags/}" title="kitty for Windows ${GITHUB_REF#refs/tags/windows-v}" flags=()
+                else
+                    tag=windows-latest title="kitty for Windows (latest build of the windows branch)" flags=(--prerelease)
+                fi
+                notes="Built from ${GITHUB_SHA} of the ${GITHUB_REF_NAME} branch. Unzip and run kitty\\bin\\kitty.exe."
+                if gh release view "$tag" > /dev/null 2>&1; then
+                    # Move the tag to this commit and replace the old zips
+                    while read -r asset; do
+                        [ -n "$asset" ] && gh release delete-asset "$tag" "$asset" --yes
+                    done < <(gh release view "$tag" --json assets --jq '.assets[].name')
+                    gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null || true
+                    gh release edit "$tag" --title "$title" --notes "$notes" "${flags[@]}"
+                else
+                    gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes "$notes" "${flags[@]}"
+                fi
+                gh release upload "$tag" dist/*.zip --clobber

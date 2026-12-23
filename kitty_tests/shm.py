@@ -5,7 +5,7 @@
 import os
 import subprocess
 
-from kitty.constants import is_macos, kitten_exe
+from kitty.constants import is_macos, is_windows, kitten_exe
 from kitty.fast_data_types import shm_unlink
 from kitty.shm import SharedMemory
 
@@ -20,7 +20,11 @@ class SHMTest(BaseTest):
             cp = subprocess.run([kitten_exe(), '__pytest__', 'shm', 'read', shm.name], stdout=subprocess.PIPE)
             self.assertEqual(cp.returncode, 0)
             self.assertEqual(cp.stdout, data)
-            self.assertRaises(FileNotFoundError, shm_unlink, shm.name)
+            if not is_windows:  # where objects exist while a handle to them is open, see WindowsSharedMemory
+                self.assertRaises(FileNotFoundError, shm_unlink, shm.name)
+        if is_windows:
+            # The object of a process that exited is gone there
+            return
         cp = subprocess.run([kitten_exe(), '__pytest__', 'shm', 'write'], input=data, stdout=subprocess.PIPE)
         self.assertEqual(cp.returncode, 0)
         name = cp.stdout.decode().strip()
@@ -31,6 +35,13 @@ class SHMTest(BaseTest):
     def test_shm_ownership_verification(self):
         if is_macos:
             self.skipTest('macOS does not support fchmod() for shm files')
+        if is_windows:
+            # Named objects have no modes there, only their owner is checked
+            with SharedMemory(size=64, unlink_on_exit=True) as shm:
+                shm.verify_owner_and_mode()
+                with SharedMemory(name=shm.name, readonly=True) as shm2:
+                    shm2.verify_owner_and_mode()
+            return
         with SharedMemory(size=64, unlink_on_exit=True) as shm:
             shm.verify_owner_and_mode()
             for mode in (0o644, 0o400, 0o660):

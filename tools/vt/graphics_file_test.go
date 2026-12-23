@@ -207,6 +207,15 @@ func shm_exists(t *testing.T, name string) bool {
 	return true
 }
 
+// On Windows an object exists while its creator, this process, has a handle
+// to it, the readers cannot remove it
+func expect_shm_removed(t *testing.T, name string) {
+	t.Helper()
+	if runtime.GOOS != "windows" && shm_exists(t, name) {
+		t.Fatal("the shared memory object was not removed")
+	}
+}
+
 func TestLoadImagesFromSharedMemory(t *testing.T) {
 	st := new_file_test_state(t)
 	data := test_image_data()
@@ -215,16 +224,12 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 		t.Fatalf("unexpected response: %q", r)
 	}
 	st.expect_image(data)
-	if shm_exists(t, name) {
-		t.Fatal("the shared memory object was not removed")
-	}
+	expect_shm_removed(t, name)
 	// a window at an offset that is not aligned
 	name = create_shm(t, append(append([]byte("xxx"), data...), "yyyyy"...))
 	st.load('s', name, func(g *GraphicsCommand) { g.Data_sz, g.Data_offset = uint32(len(data)), 3 })
 	st.expect_image(data)
-	if shm_exists(t, name) {
-		t.Fatal("the shared memory object was not removed")
-	}
+	expect_shm_removed(t, name)
 	// names without the leading slash
 	name = create_shm(t, data)
 	if runtime.GOOS == "darwin" {
@@ -241,18 +246,14 @@ func TestLoadImagesFromSharedMemory(t *testing.T) {
 			t.Fatalf("unexpected response: %q", r)
 		}
 		st.expect_image(data)
-		if shm_exists(t, name) {
-			t.Fatal("the shared memory object was not removed")
-		}
+		expect_shm_removed(t, name)
 	}
 	// an object smaller than the size given is also removed, and a missing one is not an error to remove
 	name = create_shm(t, data[:64])
 	if r := st.load('s', name, func(g *GraphicsCommand) { g.Data_sz = uint32(len(data)) }); r != generic_file_error {
 		t.Fatalf("got the response %q", r)
 	}
-	if shm_exists(t, name) {
-		t.Fatal("the shared memory object was not removed")
-	}
+	expect_shm_removed(t, name)
 	for _, name := range []string{"/kitty-vt-test-missing", "kitty-vt-test-missing-without-slash"} {
 		if r := st.load('s', name, nil); r != generic_file_error {
 			t.Fatalf("%s: got the response %q", name, r)

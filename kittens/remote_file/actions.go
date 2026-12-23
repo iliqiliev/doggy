@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -20,8 +19,6 @@ import (
 
 	"github.com/kovidgoyal/kitty/tools/utils"
 	"github.com/kovidgoyal/kitty/tools/utils/shlex"
-
-	"golang.org/x/sys/unix"
 )
 
 type ControlMaster struct {
@@ -49,7 +46,7 @@ func (m *ControlMaster) check_call(argv []string) error {
 }
 
 func (m *ControlMaster) Start() (err error) {
-	if !m.conn.IsSSHKitten {
+	if m.conn.uses_control_master() {
 		if err = m.check_call(append(m.conn.cmd_prefix(), "-o", "ControlMaster=auto", "-fN", m.conn.Hostname)); err != nil {
 			return err
 		}
@@ -67,7 +64,7 @@ func (m *ControlMaster) Start() (err error) {
 }
 
 func (m *ControlMaster) Close() {
-	if !m.conn.IsSSHKitten {
+	if m.conn.uses_control_master() {
 		argv := append(m.conn.batch_cmd_prefix(), "-O", "exit", m.conn.Hostname)
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
@@ -79,7 +76,7 @@ func (m *ControlMaster) Close() {
 }
 
 func (m *ControlMaster) IsAlive() bool {
-	if m.conn.IsSSHKitten {
+	if !m.conn.uses_control_master() {
 		return true
 	}
 	argv := append(m.conn.batch_cmd_prefix(), "-O", "check", m.conn.Hostname)
@@ -97,61 +94,6 @@ func create_staging_file(dest string) (*os.File, error) {
 			return f, err
 		}
 	}
-}
-
-// remove_on_signal arranges for path to be removed if the process is
-// terminated by SIGINT, SIGTERM or SIGHUP, which would otherwise skip deferred
-// cleanup, before re-raising the signal. The returned function cancels this.
-func remove_on_signal(path string) (cancel func()) {
-	var sigs []os.Signal
-	for _, sig := range []os.Signal{unix.SIGINT, unix.SIGTERM, unix.SIGHUP} {
-		if !signal.Ignored(sig) {
-			sigs = append(sigs, sig)
-		}
-	}
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, sigs...)
-	done, finished := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(finished)
-		select {
-		case sig := <-ch:
-			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				fmt.Fprintln(os.Stderr, "Failed to remove partial download:", err)
-			}
-			signal.Reset(sig)
-			if err := unix.Kill(os.Getpid(), sig.(syscall.Signal)); err != nil {
-				fmt.Fprintln(os.Stderr, "Failed to re-raise signal:", err)
-				os.Exit(1)
-			}
-		case <-done:
-		}
-	}()
-	return func() {
-		signal.Stop(ch)
-		close(done)
-		<-finished
-	}
-}
-
-// can_replace reports whether existing can be replaced by renaming staged, a
-// new file in the same directory, over it without losing anything: its inode
-// identity (hard links), ownership, extended attributes, ACLs and file flags.
-func can_replace(existing, staged *os.File) (bool, error) {
-	est, err := existing.Stat()
-	if err != nil {
-		return false, err
-	}
-	sst, err := staged.Stat()
-	if err != nil {
-		return false, err
-	}
-	e, eok := est.Sys().(*syscall.Stat_t)
-	s, sok := sst.Sys().(*syscall.Stat_t)
-	if !est.Mode().IsRegular() || !eok || !sok || e.Nlink != 1 || e.Uid != s.Uid || e.Gid != s.Gid {
-		return false, nil
-	}
-	return preserved_by_replacing(existing, staged)
 }
 
 // failure_recorder records the first error from writing to w, as exec.Cmd
@@ -195,7 +137,7 @@ func (m *ControlMaster) Download() (err error) {
 	case err == nil:
 		defer out.Close()
 		// Writes to a FIFO or device should block, as before.
-		if err = unix.SetNonblock(int(out.Fd()), false); err != nil {
+		if err = set_blocking(out); err != nil {
 			return err
 		}
 	case errors.Is(err, syscall.ENXIO):
@@ -242,16 +184,19 @@ func (m *ControlMaster) Download() (err error) {
 	}
 	if in_place {
 		// Unlink the staging file now so nothing is left behind even if this
-		// process is killed.
-		if err = os.Remove(staged_path); err != nil {
-			return err
+		// process is killed. Open files cannot be removed on Windows, there
+		// it is removed when closed.
+		if can_remove_open_files {
+			if err = os.Remove(staged_path); err != nil {
+				return err
+			}
+			staged_path = ""
 		}
-		staged_path = ""
 	} else {
 		defer remove_on_signal(staged_path)()
 	}
 	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "cat", shlex.Quote(m.remote_path))
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := m.conn.command(argv)
 	sink := &failure_recorder{w: staged}
 	cmd.Stdout = sink
 	var downloaded hash.Hash
@@ -353,7 +298,7 @@ func (m *ControlMaster) Upload(suppress_output bool) error {
 	}
 	// The editor can save again during an upload. Remember the bytes SSH actually reads.
 	h.Reset()
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := m.conn.command(argv)
 	cmd.Stdin = io.TeeReader(f, h)
 	// Even a failed upload may have overwritten part of the remote file.
 	m.last_synced = nil
@@ -381,7 +326,7 @@ func (m *ControlMaster) remote_hostname() string {
 		return ""
 	}
 	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "hostname", "-f")
-	out, err := exec.Command(argv[0], argv[1:]...).Output()
+	out, err := m.conn.command(argv).Output()
 	if err != nil {
 		return ""
 	}

@@ -3,9 +3,13 @@
 package tool
 
 import (
+	"github.com/kovidgoyal/kitty/kittens/remote_file"
 	"github.com/kovidgoyal/kitty/tools/cli"
 )
 
-// TODO: port dnd, transfer, remote_file and benchmark, which use POSIX file and terminal APIs, to
-// Windows. desktop_ui implements the portals of freedesktop.org.
-func add_posix_only_tools(root *cli.Command) {}
+// TODO: port dnd, transfer and benchmark, which use POSIX file and terminal
+// APIs, to Windows. desktop_ui implements the portals of freedesktop.org.
+func add_posix_only_tools(root *cli.Command) {
+	// remote_file
+	remote_file.EntryPoint(root)
+}

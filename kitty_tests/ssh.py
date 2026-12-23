@@ -69,6 +69,7 @@ print(' '.join(map(str, buf)))"""),
         t('ssh -p 33 main', port=33)
         t('ssh -p 34 ssh://un@ip:33/', host='un@ip', port=34)
         t('ssh --kitten=one -p 12 --kitten two -ix main', identity_file='x', port=12, extra_args=(('--kitten', 'one'), ('--kitten', 'two')))
+        t('ssh -p 33 -t -- main sh -c echo', port=33)
         self.assertTrue(runtime_dir())
 
     @property

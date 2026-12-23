@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -66,13 +68,21 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 	return ans, nil
 }
 
+// uses_control_master reports whether the connection to the server is shared
+// by the commands, with an SSH ControlMaster. The OpenSSH of Windows has no
+// ControlMaster, there every command makes its own connection.
+func (c *SSHConnectionData) uses_control_master() bool {
+	return !c.IsSSHKitten && runtime.GOOS != "windows"
+}
+
 func (c *SSHConnectionData) cmd_prefix() []string {
 	if c.IsSSHKitten {
 		return append([]string{}, c.SSHKittenCmdline...)
 	}
-	ans := []string{
-		c.Binary, "-o", fmt.Sprintf("ControlPath=~/.ssh/kitty-rf-%d-%%C", os.Getpid()),
-		"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes",
+	ans := []string{c.Binary}
+	if c.uses_control_master() {
+		ans = append(ans, "-o", fmt.Sprintf("ControlPath=~/.ssh/kitty-rf-%d-%%C", os.Getpid()),
+			"-o", "TCPKeepAlive=yes", "-o", "ControlPersist=yes")
 	}
 	if c.Port > 0 {
 		ans = append(ans, "-p", fmt.Sprint(c.Port))
@@ -84,10 +94,25 @@ func (c *SSHConnectionData) cmd_prefix() []string {
 }
 
 func (c *SSHConnectionData) batch_cmd_prefix() []string {
-	if c.IsSSHKitten {
+	if !c.uses_control_master() {
+		// Without a ControlMaster to authenticate, the commands may have to
+		// ask for passwords
 		return c.cmd_prefix()
 	}
 	return append(c.cmd_prefix(), "-o", "BatchMode=yes")
+}
+
+// command returns the command to run the ssh command line argv. Without a
+// ControlMaster, ssh asks for passwords with the askpass of kitten, in a popup
+// of kitty, as its input and output may not be the terminal.
+func (c *SSHConnectionData) command(argv []string) *exec.Cmd {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if !c.IsSSHKitten && !c.uses_control_master() && os.Getenv("SSH_ASKPASS") == "" {
+		if exe, err := os.Executable(); err == nil {
+			cmd.Env = append(os.Environ(), "SSH_ASKPASS="+exe, "SSH_ASKPASS_REQUIRE=force", "KITTY_KITTEN_RUN_MODULE=ssh_askpass")
+		}
+	}
+	return cmd
 }
 
 func hostname_matches(from_hyperlink, actual string) bool {

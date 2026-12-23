@@ -330,8 +330,9 @@ def get_connection_data(args: list[str], cwd: str = '', extra_args: tuple[str, .
                 found_ssh = arg
             continue
         if expecting_hostname:
+            # the arguments after the hostname are the remote command
             host_name = arg
-            continue
+            break
         if arg.startswith('-') and not expecting_option_val:
             if arg in boolean_ssh_args:
                 continue

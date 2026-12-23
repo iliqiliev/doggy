@@ -314,6 +314,10 @@ def env_for_python_tests() -> Iterator[None]:
     ):
         if os.path.isdir(gohome):
             os.symlink(gohome, os.path.join(tdir, os.path.basename(gohome)))
+        if sys.platform == 'win32':
+            # The folders of the profile of the user, which fontconfig looks up
+            for x in ('Local', 'Roaming'):
+                os.makedirs(os.path.join(tdir, 'AppData', x))
         yield
 
 

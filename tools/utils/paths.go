@@ -116,7 +116,8 @@ func ConfigDirForName(name string) (config_dir string) {
 		add(xh)
 	}
 	if dirs := os.Getenv("XDG_CONFIG_DIRS"); dirs != "" {
-		for candidate := range strings.SplitSeq(dirs, ":") {
+		// Separated by ; on Windows, where : is part of paths with drive letters
+		for candidate := range strings.SplitSeq(dirs, string(os.PathListSeparator)) {
 			add(candidate)
 		}
 	}

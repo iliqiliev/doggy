@@ -230,10 +230,16 @@ makedirs(const char *path, int mode) {
 
 static bool
 is_dir_ok_for_config(char *q) {
+#ifdef _WIN32
+#define SEP "\\"
+#else
+#define SEP "/"
+#endif
     size_t len = strlen(q);
-    memcpy(q + len, "/kitty", sizeof("/kitty"));
-    len += sizeof("/kitty") - 1;
-    memcpy(q + len, "/kitty.conf", sizeof("/kitty.conf"));
+    memcpy(q + len, SEP "kitty", sizeof(SEP "kitty"));
+    len += sizeof(SEP "kitty") - 1;
+    memcpy(q + len, SEP "kitty.conf", sizeof(SEP "kitty.conf"));
+#undef SEP
     if (access(q, F_OK) != 0) return false;
     q[len] = 0;
     return access(q, W_OK) == 0;

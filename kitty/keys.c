@@ -325,7 +325,9 @@ send_key_to_child(id_type window_id, Screen *screen, const GLFWkeyevent *ev) {
         screen_history_scroll(screen, SCROLL_FULL, false); // scroll back to bottom
     }
 #ifdef _WIN32
-    if (screen->modes.mWIN32_INPUT_MODE) {
+    // Programs that ask for the keyboard protocol of kitty, which ConPTY
+    // passes on, get keys encoded with it, which ConPTY passes to them
+    if (screen->modes.mWIN32_INPUT_MODE && !screen_current_key_encoding_flags(screen)) {
         send_win32_key_to_child(window_id, ev);
         return;
     }

@@ -235,7 +235,7 @@ func (m *ControlMaster) Download() (err error) {
 		if err = staged.Close(); err != nil {
 			return err
 		}
-		if err = os.Rename(staged_path, dest); err != nil {
+		if err = utils.ReplaceFile(staged_path, dest); err != nil {
 			return err
 		}
 		staged_path = ""

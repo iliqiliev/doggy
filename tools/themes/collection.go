@@ -338,19 +338,22 @@ func set_comment_in_zip_file(path string, comment string) error {
 	if err != nil {
 		return err
 	}
-	defer src.Close()
 	buf := bytes.Buffer{}
 	dest := zip.NewWriter(&buf)
 	if err = dest.SetComment(comment); err != nil {
+		src.Close()
 		return err
 	}
 	for _, sf := range src.File {
 		err = dest.Copy(sf)
 		if err != nil {
+			src.Close()
 			return err
 		}
 	}
 	dest.Close()
+	// Closed before the file is replaced, which Windows does not allow while it is open
+	src.Close()
 	return utils.AtomicUpdateFile(path, bytes.NewReader(buf.Bytes()), 0o644)
 }
 
@@ -363,8 +366,11 @@ func fetch_cached(name, url, cache_path string, max_cache_age time.Duration) (st
 
 	var jm JSONMetadata
 	if err == nil {
-		defer zf.Close()
-		if err = json.Unmarshal(utils.UnsafeStringToBytes(zf.Comment), &jm); err == nil {
+		comment := zf.Comment
+		// Closed before the file is replaced below, which Windows does not
+		// allow while it is open
+		zf.Close()
+		if err = json.Unmarshal(utils.UnsafeStringToBytes(comment), &jm); err == nil {
 			if max_cache_age < 0 {
 				return cache_path, nil
 			}
@@ -450,7 +456,7 @@ func fetch_cached(name, url, cache_path string, max_cache_age time.Duration) (st
 		return "", err
 	}
 	tf2.Close()
-	err = os.Rename(tf2.Name(), cache_path)
+	err = utils.ReplaceFile(tf2.Name(), cache_path)
 	if err != nil {
 		return "", fmt.Errorf("Failed to atomic rename temp file to %s with error: %w", cache_path, err)
 	}

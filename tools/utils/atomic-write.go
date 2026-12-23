@@ -39,7 +39,7 @@ func atomic_create_link(newname string, create func(tempname string) error) (err
 	for {
 		tempname := AtomicTempName(newname)
 		if err = create(tempname); err == nil {
-			if err = os.Rename(tempname, newname); err != nil && runtime.GOOS == "windows" {
+			if err = ReplaceFile(tempname, newname); err != nil && runtime.GOOS == "windows" {
 				// Windows cannot replace a link to a directory by renaming, it
 				// is replaced not atomically there
 				if st, serr := os.Lstat(newname); serr == nil && st.Mode()&fs.ModeSymlink != 0 && os.Remove(newname) == nil {
@@ -123,7 +123,7 @@ func AtomicWriteFile(path string, data io.Reader, perm os.FileMode) (err error) 
 							// Closed before the rename, as Windows cannot rename open files
 							closed = true
 							if err = f.Close(); err == nil {
-								if err = os.Rename(f.Name(), path); err == nil {
+								if err = ReplaceFile(f.Name(), path); err == nil {
 									removed = true
 								}
 							}

@@ -4,15 +4,23 @@ package clipboard
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
+
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
+
+// ERROR_SHARING_VIOLATION of Windows
+const windows_sharing_violation = syscall.Errno(32)
 
 func TestClipboardReadMultipleOutputs(t *testing.T) {
 	var png_data bytes.Buffer
@@ -434,8 +442,17 @@ func TestClipboardOutputCommitAtomic(t *testing.T) {
 
 	started, stop := make(chan struct{}), make(chan struct{})
 	result := make(chan error, 1)
+	read := func() ([]byte, error) {
+		for {
+			data, err := os.ReadFile(dest)
+			// Windows does not let files be opened while they are replaced
+			if runtime.GOOS != "windows" || !errors.Is(err, windows_sharing_violation) {
+				return data, err
+			}
+		}
+	}
 	go func() {
-		data, err := os.ReadFile(dest)
+		data, err := read()
 		close(started)
 		for {
 			if err != nil {
@@ -452,7 +469,7 @@ func TestClipboardOutputCommitAtomic(t *testing.T) {
 				return
 			default:
 			}
-			data, err = os.ReadFile(dest)
+			data, err = read()
 		}
 	}()
 	<-started
@@ -487,7 +504,7 @@ func TestClipboardOutputCommitAtomic(t *testing.T) {
 		}
 		if st, err := os.Stat(dest); err != nil {
 			t.Fatal(err)
-		} else if st.Mode().Perm() != 0o640 {
+		} else if st.Mode().Perm() != utils.IfElse(runtime.GOOS == "windows", os.FileMode(0o666), 0o640) {
 			t.Fatalf("Committed file has incorrect permissions: %o", st.Mode().Perm())
 		}
 		if _, err := os.Stat(temp_name); !os.IsNotExist(err) {

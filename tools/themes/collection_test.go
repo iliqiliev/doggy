@@ -121,6 +121,7 @@ func TestThemeCollections(t *testing.T) {
 	}
 	var jm JSONMetadata
 	err = json.Unmarshal([]byte(r.Comment), &jm)
+	r.Close() // the file is replaced below, which Windows does not allow while it is open
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -200,7 +200,7 @@ func (r *IconRenderer) Render(src string, px int) (string, error) {
 		}
 		return "", err
 	}
-	if err = os.Rename(tpath, output_path); err != nil {
+	if err = utils.ReplaceFile(tpath, output_path); err != nil {
 		return "", err
 	}
 	return output_path, nil

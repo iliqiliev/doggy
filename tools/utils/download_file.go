@@ -141,7 +141,7 @@ func DownloadToFile(destpath, url string, try_xz bool, progress_callback ReportF
 	if err != nil {
 		return err
 	}
-	err = os.Rename(dest.Name(), destpath)
+	err = ReplaceFile(dest.Name(), destpath)
 	if err != nil {
 		return err
 	}

@@ -6,31 +6,41 @@ don't report its bugs upstream. The programs keep the kitty names (`kitty.exe`,
 `kitten.exe`, `~/.config/kitty`, `TERM=xterm-kitty`), so programs that support
 kitty work with it.
 
-Get the latest build from the
-https://github.com/iliqiliev/doggy/releases/tag/windows-latest[windows-latest release],
-unzip it and run `kitty\bin\kitty.exe`. The code is on the `windows` branch.
+Install it with https://scoop.sh[Scoop]:
+
+....
+scoop bucket add iliya https://github.com/iliqiliev/iliya-bucket
+scoop install iliya/doggy
+....
+
+Or get a zip from the https://github.com/iliqiliev/doggy/releases[releases],
+unzip it and run `kitty\bin\kitty.exe`. The
+https://github.com/iliqiliev/doggy/releases/tag/windows-latest[windows-latest]
+release is the latest build of the `windows` branch, which has the code.
+Releases are versioned as the version of kitty they are based on and the
+number of the doggy release of it, such as 0.51.1-1.
 
 Working on Windows:
 
-* [x] Tabs, splits, layouts and several OS windows
-* [x] PowerShell, cmd, brush and other shells, through ConPTY
-* [x] Shell integration for PowerShell and brush
-* [x] kitty.conf, live config reload and themes that follow the light or dark mode of Windows
-* [x] Fonts, images and the kitty keyboard protocol
-* [x] Kittens such as icat, ssh, diff, hints, themes, transfer and choose-app
-* [x] Remote control with `kitten @`
-* [x] Drag and drop of files and text, both ways
-* [x] Notifications
-* [x] Software rendering on machines without OpenGL 3.1
+* ✅ Tabs, splits, layouts and several OS windows
+* ✅ PowerShell, cmd, brush and other shells, through ConPTY
+* ✅ Shell integration for PowerShell and brush
+* ✅ kitty.conf, live config reload and themes that follow the light or dark mode of Windows
+* ✅ Fonts, images and the kitty keyboard protocol
+* ✅ Kittens such as icat, ssh, diff, hints, themes, transfer and choose-app
+* ✅ Remote control with `kitten @`
+* ✅ Drag and drop of files and text, both ways
+* ✅ Notifications
+* ✅ Software rendering on machines without OpenGL 3.1
 
 Not working on Windows:
 
-* [ ] Panels and the quick access terminal
-* [ ] The desktop UI kitten (it needs freedesktop portals)
-* [ ] Domains and `kitten domain` (they pass file descriptors over UNIX sockets)
-* [ ] Shared connections in the ssh kitten (Windows OpenSSH has no ControlMaster)
-* [ ] Shell integration for cmd
-* [ ] An installer: there is only a zip, and it is not code signed
+* ❌ Panels and the quick access terminal
+* ❌ The desktop UI kitten (it needs freedesktop portals)
+* ❌ Domains and `kitten domain` (they pass file descriptors over UNIX sockets)
+* ❌ Shared connections in the ssh kitten (Windows OpenSSH has no ControlMaster)
+* ❌ Shell integration for cmd
+* ❌ An installer of its own (there are Scoop and zips) and code signing
 
 '''
 

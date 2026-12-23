@@ -238,6 +238,11 @@ func files_for_send(opts *Options, args []string) (files []*File, err error) {
 			f.symbolic_link_target = "path:" + link_dest
 			is_abs := filepath.IsAbs(link_dest)
 			q := link_dest
+			if !is_abs && filepath.VolumeName(link_dest) == "" && len(link_dest) > 0 && os.IsPathSeparator(link_dest[0]) {
+				// On Windows, a path from the root of the drive of the link
+				is_abs = true
+				q = filepath.VolumeName(f.expanded_local_path) + link_dest
+			}
 			if !is_abs {
 				q = filepath.Join(filepath.Dir(f.expanded_local_path), link_dest)
 			}
@@ -652,10 +657,10 @@ func (self *SendHandler) on_file_done(f *File) error {
 	return self.refresh_progress(0)
 }
 
+// Each escape code is written whole, as on Windows the console may write its
+// own between two writes, which would end it
 func (self *SendHandler) send_payload(payload string) loop.IdType {
-	self.lp.QueueWriteString(self.manager.prefix)
-	self.lp.QueueWriteString(payload)
-	return self.lp.QueueWriteString(self.manager.suffix)
+	return self.lp.QueueWriteString(self.manager.prefix + payload + self.manager.suffix)
 }
 
 func (self *File) metadata_command(use_rsync bool) *FileTransmissionCommand {

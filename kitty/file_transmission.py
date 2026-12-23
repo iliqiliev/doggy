@@ -765,7 +765,15 @@ class SourceFile:
         self.target = b''
         self.open_file: io.BufferedReader | None = None
         if stat.S_ISLNK(self.stat.st_mode):
-            self.target = os.readlink(self.path).encode('utf-8')
+            target = os.readlink(self.path)
+            if is_windows:
+                # The targets of links to absolute paths are in the form of
+                # the kernel, which is not for the other computer
+                if target.startswith('\\\\?\\UNC\\'):
+                    target = '\\' + target[7:]
+                elif target.startswith('\\\\?\\'):
+                    target = target[4:]
+            self.target = target.encode('utf-8')
         else:
             self.open_file = open(self.path, 'rb')
             if ftc.compression is Compression.zlib:

@@ -582,10 +582,9 @@ func (self *sigwriter) Write(b []byte) (int, error) {
 func (self *sigwriter) flush() {
 	frame := len(self.prefix) + len(self.suffix)
 	split_for_transfer(self.b.Bytes(), self.file_id, false, func(ftc *FileTransmissionCommand) {
-		self.q(self.prefix)
 		data := ftc.Serialize(false)
-		self.q(data)
-		self.wid = self.q(self.suffix)
+		// Written whole, see manager.send()
+		self.wid = self.q(self.prefix + data + self.suffix)
 		self.amt += int64(frame + len(data))
 	})
 	self.b.Reset()
@@ -663,10 +662,10 @@ type handler struct {
 	last_data_write_id    loop.IdType
 }
 
+// Each escape code is written whole, as on Windows the console may write its
+// own between two writes, which would end it
 func (self *manager) send(c FileTransmissionCommand, send func(string) loop.IdType) loop.IdType {
-	send(self.prefix)
-	send(c.Serialize(false))
-	return send(self.suffix)
+	return send(self.prefix + c.Serialize(false) + self.suffix)
 }
 
 func (self *manager) start_transfer(send func(string) loop.IdType) {
@@ -1001,14 +1000,17 @@ func files_for_receive(opts *Options, dest string, files []*remote_file, remote_
 	}
 	if opts.Mode == "mirror" {
 		common_path := utils.Commonpath(spec_paths...)
-		home := strings.TrimRight(remote_home, "/")
-		if strings.HasPrefix(common_path, home+"/") {
+		// The paths are those of the remote computer, which may use \ as
+		// the separator, as Windows does
+		sep := "/"
+		if strings.Contains(remote_home, `\`) && !strings.HasPrefix(remote_home, "/") {
+			sep = `\`
+		}
+		home := strings.TrimRight(remote_home, sep)
+		if strings.HasPrefix(common_path, home+sep) {
 			for i, x := range spec_paths {
-				b, err := filepath.Rel(home, x)
-				if err != nil {
-					return nil, err
-				}
-				spec_paths[i] = filepath.Join("~", b)
+				parts := strings.Split(strings.TrimPrefix(x, home+sep), sep)
+				spec_paths[i] = filepath.Join(append([]string{"~"}, parts...)...)
 			}
 		}
 		for spec_id, files_for_spec := range spec_map {
@@ -1026,7 +1028,7 @@ func files_for_receive(opts *Options, dest string, files []*remote_file, remote_
 		for _, x := range spec_map {
 			number_of_source_files += len(x)
 		}
-		dest_is_dir := strings.HasSuffix(dest, "/") || number_of_source_files > 1 || isdir(dest)
+		dest_is_dir := (dest != "" && os.IsPathSeparator(dest[len(dest)-1])) || number_of_source_files > 1 || isdir(dest)
 		for _, files_for_spec := range spec_map {
 			if dest_is_dir {
 				dest_path := filepath.Join(dest, filepath.Base(files_for_spec[0].remote_path))

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"unicode/utf8"
 )
@@ -38,7 +39,14 @@ func atomic_create_link(newname string, create func(tempname string) error) (err
 	for {
 		tempname := AtomicTempName(newname)
 		if err = create(tempname); err == nil {
-			if err = os.Rename(tempname, newname); err != nil {
+			if err = os.Rename(tempname, newname); err != nil && runtime.GOOS == "windows" {
+				// Windows cannot replace a link to a directory by renaming, it
+				// is replaced not atomically there
+				if st, serr := os.Lstat(newname); serr == nil && st.Mode()&fs.ModeSymlink != 0 && os.Remove(newname) == nil {
+					err = os.Rename(tempname, newname)
+				}
+			}
+			if err != nil {
 				os.Remove(tempname)
 				if st, serr := os.Lstat(newname); serr == nil && st.IsDir() {
 					err = &fs.PathError{Op: "replace", Path: newname, Err: syscall.EISDIR}

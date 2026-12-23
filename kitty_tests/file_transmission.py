@@ -15,7 +15,7 @@ from pathlib import Path
 
 from kittens.transfer.rsync import Differ, Hasher, Patcher, parse_ftc
 from kittens.transfer.utils import set_paths
-from kitty.constants import kitten_exe
+from kitty.constants import is_windows, kitten_exe
 from kitty.file_transmission import Action, Compression, FileTransmissionCommand, FileType, TransmissionType, ZlibDecompressor
 from kitty.file_transmission import TestFileTransmission as FileTransmission
 
@@ -221,6 +221,12 @@ class TestFileTransmission(BaseTest):
         self.responses.append(response(**kw))
         self.cr(ft.test_responses[:limit], self.responses[:limit])
 
+    def assert_mode(self, st, expected):
+        if is_windows:
+            # Files have only a read-only attribute there, which Python reports as modes
+            expected = (0o666 if expected & 0o200 else 0o444) | (0o111 if stat.S_ISDIR(st.st_mode) else 0)
+        self.ae(stat.S_IMODE(st.st_mode), expected)
+
     def assertPathEqual(self, a, b):
         a = os.path.abspath(os.path.realpath(a))
         b = os.path.abspath(os.path.realpath(b))
@@ -397,7 +403,7 @@ class TestFileTransmission(BaseTest):
                 ft.handle_serialized_command(serialized_cmd(action='end_data', file_id='x', data=data))
             self.assertIn('EPERM', statuses(ft), ftype)
             self.ae(set(names_in(outside)), set())
-            self.ae(set(names_in(base)), {'dest', 'outside', 'dest/link'})
+            self.ae(set(names_in(base)), {'dest', 'outside', os.path.join('dest', 'link')})
             os.remove(link)
 
         # pre-existing symlinks in the destination path are still followed
@@ -457,7 +463,10 @@ class TestFileTransmission(BaseTest):
         ft = start_receiving()
         ft.handle_serialized_command(serialized_cmd(action='file', file_id='f', name=dest, ftype='regular'))
         ft.handle_serialized_command(serialized_cmd(action='end_data', file_id='f', data='xyz'))
-        self.ae(statuses(ft), ['STARTED', f'ENOTDIR:Failed to create the directory {os.path.dirname(dest)}: Not a directory'])
+        if is_windows:  # which reports a path under a file as not found
+            self.ae(statuses(ft), ['STARTED', f'ENOENT:Failed to create the directory {os.path.dirname(dest)}: The system cannot find the path specified'])
+        else:
+            self.ae(statuses(ft), ['STARTED', f'ENOTDIR:Failed to create the directory {os.path.dirname(dest)}: Not a directory'])
 
     def test_file_get(self):
         # send refusal
@@ -499,15 +508,15 @@ class TestFileTransmission(BaseTest):
             self.ae(q['size'], 1), self.assertNotIn('ftype', q)
             q = files[f.name + 'd']
             self.ae(q['ftype'], 'directory')
-            q = files[f.name + 'd/b']
+            q = files[os.path.join(f.name + 'd', 'b')]
             self.ae(q['size'], 3)
-            q = files[f.name + 'd/s']
+            q = files[os.path.join(f.name + 'd', 's')]
             self.ae(q['ftype'], 'symlink')
             self.ae(q['data'], tgt)
-            q = files[f.name + 'd/h']
+            q = files[os.path.join(f.name + 'd', 'h')]
             self.ae(q['ftype'], 'link')
             self.ae(q['data'], tgt)
-            q = files[f.name + 'd/q']
+            q = files[os.path.join(f.name + 'd', 'q')]
             self.ae(q['ftype'], 'symlink')
             self.assertNotIn('data', q)
         base = os.path.join(self.tdir, 'base')
@@ -600,6 +609,8 @@ class TestFileTransmission(BaseTest):
         cmd = [kitten_exe(), 'transfer'] + (['--direction=receive'] if self.direction_receive else []) + cmd
         env = {'PWD': cwd}
         env['HOME'] = home_dir or self.kitten_home or self.tdir
+        if is_windows:
+            env['USERPROFILE'] = env['HOME']  # the home of Go there
         with set_paths(home=self.kitty_home, cwd=self.kitty_cwd):
             # macOS on CI occasionally kills freshly spawned processes with
             # SIGKILL before they get to run any code. The kitten writes to
@@ -701,6 +712,8 @@ class TestFileTransmission(BaseTest):
                 mtime = st.st_mtime_ns
                 if stat.S_ISDIR(st.st_mode):
                     mtime = 0  # mtime is flaky for dirs on CI even empty ones
+                if is_windows and stat.S_ISLNK(st.st_mode):
+                    mtime = 0  # the times of symlinks cannot be set by Python there
                 return Entry(os.path.relpath(path, base), mtime, oct(st.st_mode), st.st_nlink)
 
             def se(path):
@@ -729,10 +742,12 @@ class TestFileTransmission(BaseTest):
             se(f.name)
             se(str(s))
             os.symlink('/', b / 'abssym')
-            os.utime(b / 'abssym', (1234.5, 1234.5), follow_symlinks=False)
+            if os.utime in os.supports_follow_symlinks:
+                os.utime(b / 'abssym', (1234.5, 1234.5), follow_symlinks=False)
             se(b / 'abssym')
             os.symlink('sub/reg', b / 'sym')
-            os.utime(b / 'sym', (6789.1, 6789.1), follow_symlinks=False)
+            if os.utime in os.supports_follow_symlinks:
+                os.utime(b / 'sym', (6789.1, 6789.1), follow_symlinks=False)
             se(b / 'sym')
 
             with self.run_kitten(list(cmd) + [src, dest]) as pty:
@@ -757,7 +772,7 @@ class TestFileTransmission(BaseTest):
                 ex = os.path.join(src, key)
                 ax = os.path.join(dest, os.path.basename(src), key)
                 if os.path.islink(ex):
-                    self.ae(os.readlink(ex), os.readlink(ax))
+                    self.ae(os.path.normpath(os.readlink(ex)), os.path.normpath(os.readlink(ax)))  # Go writes \ on Windows
                 elif os.path.isfile(ex):
                     with open(ex, 'rb') as ef, open(ax, 'rb') as af:
                         self.assertEqual(ef.read(), af.read())
@@ -817,10 +832,10 @@ class TestFileTransmission(BaseTest):
                         self.assertFalse(dest.is_symlink())
                         self.assertFalse(os.path.samefile(target, dest))
                         self.ae(dest.read_bytes(), data)
-                        self.ae(stat.S_IMODE(dest.stat().st_mode), 0o644)
+                        self.assert_mode(dest.stat(), 0o644)
                         self.ae(target.read_bytes(), original)
                         self.ae(target.stat().st_mtime_ns, before.st_mtime_ns)
-                        self.ae(stat.S_IMODE(target.stat().st_mode), 0o600)
+                        self.assert_mode(target.stat(), 0o600)
                         self.ae(os.listdir(dest.parent), ['received'])
 
     def test_transfer_receive_directories_only(self):
@@ -933,7 +948,7 @@ class TestFileTransmission(BaseTest):
                 received = dest / src.name
                 self.assertTrue((received / 'empty').is_dir())
                 st = received.stat()
-                self.ae(stat.S_IMODE(st.st_mode), 0o751)
+                self.assert_mode(st, 0o751)
                 self.ae(st.st_mtime_ns, src.stat().st_mtime_ns)
 
     def test_transfer_send_total_size(self):

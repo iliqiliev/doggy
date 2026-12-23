@@ -64,8 +64,9 @@ func abspath(path string, use_home ...bool) string {
 }
 
 func expand_home(path string) string {
-	if strings.HasPrefix(path, "~"+string(os.PathSeparator)) {
-		path = strings.TrimLeft(path[2:], string(os.PathSeparator))
+	// / is a separator on Windows too
+	if len(path) > 1 && path[0] == '~' && os.IsPathSeparator(path[1]) {
+		path = strings.TrimLeftFunc(path[2:], func(r rune) bool { return r < 128 && os.IsPathSeparator(uint8(r)) })
 		path = filepath.Join(home_path(), path)
 	} else if path == "~" {
 		path = home_path()

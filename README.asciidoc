@@ -21,8 +21,8 @@ release is the latest build of the `windows` branch, which has the code.
 Working on Windows:
 
 * [x] Tabs, splits, layouts and several OS windows
-* [x] PowerShell, cmd, brush and other shells, through ConPTY
-* [x] Shell integration for PowerShell and brush, and for cmd without the marks of command output
+* [x] PowerShell, cmd, brush, Git Bash and other shells, through ConPTY
+* [x] Shell integration for PowerShell, brush and Git Bash, and for cmd without the marks of command output
 * [x] kitty.conf, live config reload and themes that follow the light or dark mode of Windows
 * [x] Fonts, images and the kitty keyboard protocol
 * [x] Kittens such as icat, ssh, diff, hints, themes, transfer and choose-app

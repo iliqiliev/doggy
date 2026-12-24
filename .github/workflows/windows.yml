@@ -142,8 +142,9 @@ jobs:
             shell: pwsh
             run: |
                 $ErrorActionPreference = 'Stop'
-                # The fonts of the CI of kitty, into the fonts folder of the user, which fontconfig scans
-                $dest = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts\kitty-ci'
+                # The fonts of the CI of kitty, into the fonts folder of Windows, which fontconfig scans,
+                # as the tests use a profile folder of their own
+                $dest = Join-Path $env:SystemRoot 'Fonts\kitty-ci'
                 New-Item -ItemType Directory -Force $dest | Out-Null
                 foreach ($url in 'https://download.calibre-ebook.com/ci/fonts.tar.xz', 'https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.tar.xz') {
                     $file = Join-Path $env:RUNNER_TEMP (Split-Path -Leaf $url)

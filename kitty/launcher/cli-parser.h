@@ -538,6 +538,12 @@ static const char *
 get_string_cli_val(CLISpec *spec, const char *name) {
     return get_cli_val(spec, name).strval;
 }
+
+// Whether the option was on the command line, as opposed to having its default value
+static inline bool
+is_cli_val_seen(CLISpec *spec, const char *name) {
+    return !vt_is_end(vt_get(&spec->value_map, name));
+}
 #endif
 
 static bool

@@ -591,6 +591,19 @@ detach_on_windows(int argc, char **argv, const char *detached_log, bool keep_std
     }
     exit(0);
 }
+
+#ifndef KITTY_CONSOLE_LAUNCHER
+// kitty.exe, the GUI program, is what the Start menu, the taskbar, shortcuts
+// and Explorer run, in the folder of the program or one of their choosing, so
+// it starts in the home folder, as other terminals on Windows do. kitty.com,
+// which shells run for kitty, keeps their working directory. Done before the
+// working directory is sent to a single instance or inherited by --detach.
+static void
+start_in_home_dir(void) {
+    const wchar_t *home = _wgetenv(L"USERPROFILE");
+    if (home && home[0]) SetCurrentDirectoryW(home);
+}
+#endif
 #endif
 
 // full_argc/full_argv are the complete command line, used to re-exec on
@@ -643,6 +656,12 @@ handle_fast_commandline(CLISpec *cli_spec, const char *instance_group_prefix, in
     if (is_exec_for_detach) unsetenv("KITTY_EXEC_FOR_DETACH");
 #else
     bool is_exec_for_detach = false;
+#endif
+#if defined(_WIN32) && !defined(KITTY_CONSOLE_LAUNCHER)
+    // A process started for --detach was started in the right folder. +runpy
+    // and the other subcommands are run by kitty itself, not from the GUI.
+    const bool is_subcommand = full_argc > 1 && full_argv[1][0] == '+';
+    if (!is_exec_for_detach && !instance_group_prefix && !is_subcommand && !is_cli_val_seen(cli_spec, "directory")) start_in_home_dir();
 #endif
     if (get_bool_cli_val(cli_spec, "detach") && !is_exec_for_detach) {
         const char *detached_log = get_string_cli_val(cli_spec, "detached_log");

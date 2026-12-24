@@ -129,6 +129,22 @@ jobs:
                 & .\kitty\bin\kitty.com +runpy "from kitty.config import load_config; from kitty.fast_data_types import wcswidth; print(load_config().font_size, wcswidth('kitty'))"
                 if ($LASTEXITCODE) { throw "kitty +runpy failed with $LASTEXITCODE" }
 
+          - name: Check out the tests
+            uses: actions/checkout@v7.0.1
+            with:
+              path: src
+              sparse-checkout: |
+                kitty_tests
+                windows/run-tests.py
+              sparse-checkout-cone-mode: false
+
+          - name: Run the Python tests
+            shell: pwsh
+            run: |
+                Set-Location src
+                & ..\kitty\bin\kitty.com +launch windows\run-tests.py
+                if ($LASTEXITCODE) { throw "The tests failed" }
+
     publish:
         name: Publish
         needs: [build, test]

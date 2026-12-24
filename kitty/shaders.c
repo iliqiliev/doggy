@@ -295,6 +295,7 @@ send_image_to_gpu(
     switch (repeat) {
         case REPEAT_MIRROR: wrap = GPU_WRAP_MIRRORED_REPEAT; break;
         case REPEAT_CLAMP: wrap = GPU_WRAP_CLAMP_TO_BORDER; break;
+        case REPEAT_CLAMP_TO_EDGE: wrap = GPU_WRAP_CLAMP_TO_EDGE; break;
         default: wrap = GPU_WRAP_REPEAT;
     }
     const GPUTextureDesc desc = {
@@ -1454,9 +1455,12 @@ draw_graphics(int program, ImageRenderData *data, uint32_t start, uint32_t count
     if (program != GRAPHICS_ALPHA_MASK_PROGRAM) param_1f(program_param(program, "extra_alpha"), extra_alpha);
     int32_t src_rect_loc = program_param(program, "src_rect");
     int32_t dest_rect_loc = program_param(program, "dest_rect");
+    const int32_t sample_rect_loc = program_param(program, "sample_rect");
     const bool is_indexed = program == GRAPHICS_INDEXED_PROGRAM || program == GRAPHICS_INDEXED_UNSCALED_PROGRAM;
     const int32_t has_alpha_loc = is_indexed ? program_param(program, "has_alpha") : -1;
     const uint32_t image_slot = program_texture_slot(program, "image");
+    // Indexed color images with nearest sampling use the program that reads a single pixel
+    const int32_t nearest_loc = is_indexed ? -1 : program_param(program, "is_nearest");
     for (uint32_t i = 0; i < count;) {
         ImageRenderData *group = data + start + i;
         gpu_bind_texture(image_slot, group->texture_id);
@@ -1469,6 +1473,10 @@ draw_graphics(int program, ImageRenderData *data, uint32_t start, uint32_t count
             ImageRenderData *rd = data + start + i;
             param_4f(src_rect_loc, rd->src_rect.left, rd->src_rect.top, rd->src_rect.right, rd->src_rect.bottom);
             param_4f(dest_rect_loc, rd->dest_rect.left, rd->dest_rect.top, rd->dest_rect.right, rd->dest_rect.bottom);
+            // UI elements that do not set sampling_mode sample their whole texture
+            const ImageRect s = rd->sampling_mode ? rd->sample_rect : (ImageRect){.right = 1.f, .bottom = 1.f};
+            param_4f(sample_rect_loc, s.left, s.top, s.right, s.bottom);
+            if (nearest_loc > -1) param_1ui(nearest_loc, rd->sampling_mode == SAMPLING_NEAREST);
             draw_quad(true, 0);
         }
     }

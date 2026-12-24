@@ -29,15 +29,31 @@ func TestDiffCollectWalk(t *testing.T) {
 	_ = os.MkdirAll(j("f"), 0o700)
 	_ = os.WriteFile(j("f/g"), nil, 0o600)
 	_ = os.WriteFile(j("h space"), nil, 0o600)
+	// A symlink inside the tree is a single entry. Do not also visit linked/g.
+	if err := os.Symlink("f", j("linked")); err != nil {
+		t.Fatal(err)
+	}
 
+	checkDiffWalk(t, tdir)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(tdir, link); err != nil {
+		t.Fatal(err)
+	}
+	checkDiffWalk(t, link)
+}
+
+func checkDiffWalk(t *testing.T, tdir string) {
+	t.Helper()
+	j := func(name string) string { return filepath.Join(tdir, name) }
 	// the names are paths in the separators of the OS
 	fg := filepath.FromSlash("f/g")
-	expected_names := utils.NewSetWithItems("d", "e", fg, "h space")
+	expected_names := utils.NewSetWithItems("d", "e", fg, "h space", "linked")
 	expected_pmap := map[string]string{
 		"d":       j("d"),
 		"e":       j("e"),
 		fg:        j("f/g"),
 		"h space": j("h space"),
+		"linked":  j("linked"),
 	}
 	names := utils.NewSet[string](16)
 	pmap := make(map[string]string, 16)
@@ -97,6 +113,74 @@ func TestDiffCollectRenames(t *testing.T) {
 	}
 	expected := []string{"rename a c", "removal b", "rename d e", "removal " + filepath.FromSlash("f/LICENSE"), "rename " + filepath.FromSlash("g/COPYING h/COPYING")}
 	if diff := cmp.Diff(expected, actual); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
+// Symlinks that cannot be read as files are compared by their targets
+func TestDiffCollectSymlinks(t *testing.T) {
+	init_caches()
+	conf = NewConfig()
+	diff_cmd = []string{"false"} // must not be used for such symlinks
+	defer func() { conf, diff_cmd = nil, nil }()
+	tdir := t.TempDir()
+	left, right := filepath.Join(tdir, "left"), filepath.Join(tdir, "right")
+	for _, x := range []string{left, right} {
+		if err := os.MkdirAll(filepath.Join(x, "d"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ln := func(target, side, name string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(side, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// unchanged
+	ln("d", left, "same-dir")
+	ln("d", right, "same-dir")
+	ln("missing", left, "same-broken")
+	ln("missing", right, "same-broken")
+	// changed target, with a name that looks like an image
+	ln("d", left, "changed.png")
+	ln("missing", right, "changed.png")
+	// a symlink replaced by a file whose contents are the old target
+	ln("missing", left, "replaced")
+	if err := os.WriteFile(filepath.Join(right, "replaced"), []byte("missing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln("loop", right, "loop")
+	ln("d", right, "added")
+
+	c, err := create_collection(left, right)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual := []string{}
+	if err = c.Apply(func(path, typ, changed_path string) error {
+		actual = append(actual, typ+" "+path_name_map[path])
+		if !is_path_text(path) || is_image(path) {
+			t.Fatalf("%s is not treated as text", path)
+		}
+		if typ == "diff" {
+			patch, err := do_diff(path, changed_path, 3)
+			if err != nil {
+				return err
+			}
+			// identical text is reported as a mode change
+			expected := 1
+			if path_name_map[path] == "replaced" {
+				expected = 0
+			}
+			if patch.Len() != expected {
+				t.Fatalf("unexpected number of hunks for %s: %d", path, patch.Len())
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"add added", "diff changed.png", "add loop", "diff replaced"}, actual); diff != "" {
 		t.Fatal(diff)
 	}
 }

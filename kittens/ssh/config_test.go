@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,27 @@ func TestSSHConfigParsing(t *testing.T) {
 
 }
 
+func TestSSHConfigChoices(t *testing.T) {
+	cf := filepath.Join(t.TempDir(), "ssh.conf")
+	if err := os.WriteFile(cf, []byte("askpass Native\nremote_kitty YES\naskpass nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, bad_lines, err := load_config("unmatched", "", nil, cf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Askpass != Askpass_native || c.Remote_kitty != Remote_kitty_yes {
+		t.Fatalf("Choice values not parsed case insensitively: askpass=%s remote_kitty=%s", c.Askpass, c.Remote_kitty)
+	}
+	if len(bad_lines) != 1 {
+		t.Fatalf("Expected one bad line, got: %v", bad_lines)
+	}
+	expected := `Failed to parse askpass = "nope" with error: "nope" is not a valid value for askpass. Valid values are: unless-set, ssh, native`
+	if diff := cmp.Diff(expected, bad_lines[0].Err.Error()); diff != "" {
+		t.Fatalf("Wrong error for an invalid choice:\n%s", diff)
+	}
+}
+
 func TestSSHCopyArcnames(t *testing.T) {
 	for _, tc := range []struct {
 		name, loc, dest, home, expected string
@@ -239,6 +261,41 @@ func TestSSHCopySymlinkedHome(t *testing.T) {
 				t.Fatalf("Incorrect arcname: %q != %q", ci[0].arcname, "home/config")
 			}
 		})
+	}
+}
+
+func TestSSHCopyTildePaths(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".vim"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".vimrc", ".vim/a.vim", ".vim/b.vim"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	orig_paths_ctx := paths_ctx
+	defer func() { paths_ctx = orig_paths_ctx }()
+	paths_ctx = &paths.Ctx{}
+	paths_ctx.SetHome(home)
+	for spec, expected := range map[string][]string{
+		"~/.vimrc":                {"home/.vimrc"},
+		".vimrc":                  {"home/.vimrc"},
+		"--glob ~/.vim/*.vim":     {"home/.vim/a.vim", "home/.vim/b.vim"},
+		"--dest x/vimrc ~/.vimrc": {"home/x/vimrc"},
+	} {
+		ci, err := ParseCopyInstruction(spec)
+		if err != nil {
+			t.Fatalf("copy %s failed with error: %s", spec, err)
+		}
+		actual := make([]string, len(ci))
+		for i, c := range ci {
+			actual[i] = c.arcname
+		}
+		slices.Sort(actual)
+		if !slices.Equal(actual, expected) {
+			t.Fatalf("copy %s: %#v != %#v", spec, actual, expected)
+		}
 	}
 }
 

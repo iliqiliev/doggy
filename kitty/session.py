@@ -619,8 +619,8 @@ def close_session_with_confirm(boss: BossType, cmdline: Sequence[str]) -> None:
             boss.ring_bell_if_allowed()
         return
     if '/' in path_or_name:
-        path_to_name = {v: k for k, v in get_all_known_sessions().items()}
-        name = path_to_name.get(path_or_name, '')
+        path_to_name = {os.path.abspath(v): k for k, v in get_all_known_sessions().items()}
+        name = path_to_name.get(resolve_session_arg_path(path_or_name), '')
         if not name:
             boss.ring_bell_if_allowed()
             return
@@ -839,10 +839,11 @@ def save_as_session_part2(boss: BossType, opts: SaveAsSessionOptions, path: str,
         return
     from .config import atomic_save
 
+    path = os.path.expanduser(path)
     if opts.base_dir and not os.path.isabs(path):
         base_dir = os.path.abspath(os.path.expanduser(opts.base_dir))
         path = os.path.join(base_dir, path)
-    path = os.path.abspath(os.path.expanduser(path))
+    path = os.path.abspath(path)
     if os.path.isdir(path):
         boss.show_error(_('Invalid session path'), _('{} is a directory, specify a file name for the session').format(path))
         return

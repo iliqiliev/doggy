@@ -38,10 +38,7 @@ domains.add_timer = add_timer
 domains.remove_timer = lambda t: timers.pop(t, None)
 domains.MIN_RETRY_DELAY = 0.01
 
-def on_daemon_start(pid, *a):
-    with open(sys.argv[1] + '-pid', 'w') as f:
-        f.write(str(pid))
-domains.systemd_move_pid_into_new_scope = on_daemon_start
+domains.systemd_move_pid_into_new_scope = lambda *a: None  # not for the daemons of tests
 
 class Window(SimpleNamespace):
     fixed = None
@@ -262,6 +259,7 @@ script('ssh', '''
 if [ "$1" = "-V" ]; then echo OpenSSH_9.9 >&2; exit; fi
 if [ "$#" = "0" ]; then echo "usage: ssh [-46AaCfGgKkMNnqsTtVvXxYyZ] [-J destination] [-l login_name] [-o option] [-p port]" >&2; exit 255; fi
 echo "$$" >> "$TDIR/ssh-pids"
+echo "$$" > "$TDIR/ssh-of-$PPID"
 while [ "$1" != "--" ]; do args="$args $1"; shift; done
 echo "$args $2" > "$TDIR/ssh-args"
 shift 2
@@ -332,18 +330,26 @@ pid = w.child.root_pid
 def lose_connection():
     # Not is_connected(), which can also be false while a window attaches again
     peer = kitty.domain.peer_id
-    with open(os.path.join(tdir, 'ssh-pids')) as f:
-        os.kill(int(f.read().split()[-1]), 9)
+    # Kill the ssh of the current connector. Others can have started their ssh later.
+    # As the connector is running, the pid of its ssh cannot be reused.
+    connector = kitty.domain.connection.connector.pid
+    assert connector in boss.callbacks
+    with open(os.path.join(tdir, f'ssh-of-{connector}')) as f:
+        os.kill(int(f.read()), 9)
     wait_for(lambda: kitty.domain.peer_id != peer, 'disconnection')
 def is_connected(): return w.child.state is State.attached and not w.child.is_disconnected and w.child.domain.peer_id
+def failed_to_connect(reason=''):
+    e = w.child.connection_error
+    return e is not None and e.code == domains.NEEDS_USER and reason in str(e)
 def wait_for_reconnect():
     wait_for(is_connected, 'reconnection')
     wait_for(lambda: 'got' in text(w) and 'onnected' not in text(w), 'the screen to be restored')
-    assert w.child.root_pid == pid and w.screen.grman.image_count == 1
+    assert w.child.root_pid == pid and w.screen.grman.image_count == 1 and w.child.connection_error is None
 
 # the user is not interrupted
 lose_connection()
-wait_for(lambda: 'Press Enter to connect' in message(w), 'the need to login')
+wait_for(failed_to_connect, 'the need to login')
+assert 'Press Enter to connect' in message(w), text(w)
 login = None
 wait_for(lambda: not timers, 'no more attempts')
 assert login is None
@@ -351,7 +357,7 @@ assert login is None
 press_enter(w)
 wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
 write(login, b'wrong\\n')
-wait_for(lambda: login.id in boss.closed and 'Permission denied' in message(w), 'failure')
+wait_for(lambda: login.id in boss.closed and failed_to_connect('Permission denied'), 'failure')
 # cancelling
 assert not timers, timers
 login = None
@@ -361,7 +367,7 @@ with kitty.domain.without_user():
 press_enter(w)
 wait_for(lambda: login is not None and 'Password:' in text(login), 'the password prompt')
 boss.mark_window_for_close(login.id)
-wait_for(lambda: 'Cancelled' in message(w), 'cancellation')
+wait_for(lambda: failed_to_connect('Cancelled'), 'cancellation')
 os.unlink(flag)
 # a new window connects the others too
 boss.mark_window_for_close(new_window('exec sleep 100').id)
@@ -599,15 +605,11 @@ wait_for(lambda: not windows_in_domain()[gone.child.uid]['attached'], 'detaching
 touch('gone')
 wait_for_end(gone.child.uid, 8)
 
-def daemon_pid():
-    with open(sys.argv[1] + '.lock') as f:
-        return json.load(f)['pid']
-pid = daemon_pid()
+pid = kitty.domain.connection.daemon_pid
 
 def upgrade(exe):
     p = subprocess.run([exe, 'domain', 'upgrade', address], capture_output=True, text=True, timeout=20)
     assert p.returncode == 0 and 'now uses' in p.stdout, p.stderr
-    assert daemon_pid() == pid
 
 for i, exe in enumerate((new_kitten, domains.kitten_exe())):
     old_peer_id = kitty.domain.peer_id
@@ -621,7 +623,8 @@ for i, exe in enumerate((new_kitten, domains.kitten_exe())):
             with open(f'/proc/{pid}/cmdline', 'rb') as f:
                 assert os.fsencode(exe) in f.read().split(b'\\0')
     # the windows are connected again without doing anything
-    wait_for(lambda: kitty.domain.peer_id not in (0, old_peer_id), 'a new connection')
+    wait_for(lambda: kitty.domain.is_connected and kitty.domain.peer_id != old_peer_id, 'a new connection')
+    assert kitty.domain.connection.daemon_pid == pid
     wait_for(lambda: all(w.child.state is State.attached and not w.child.is_disconnected for w in (a, busy, ends)), 'reconnection')
     wait_for(lambda: 'line 30' in text(a) and 'onnected' not in text(a), 'the screen')
     write(a, f'typed {i}\\n'.encode())
@@ -841,9 +844,7 @@ class TestDomains(BaseTest):
                 )
             finally:
                 # The daemon exits by itself, unless the test failed
-                with suppress(FileNotFoundError, ProcessLookupError), open(os.path.join(tdir, 's-pid')) as f:
-                    os.kill(int(f.read()), signal.SIGTERM)
-                for path in glob(os.path.join(tdir, 'cache/domains/*.lock')):
+                for path in glob(os.path.join(tdir, '*.lock')) + glob(os.path.join(tdir, 'cache/domains/*.lock')):
                     with suppress(OSError, ValueError, KeyError), open(path) as f:
                         os.kill(json.load(f)['pid'], signal.SIGTERM)
             self.assertEqual(p.returncode, 0, p.stderr)
@@ -871,7 +872,7 @@ class TestDomains(BaseTest):
     def test_domain_program_killed_on_reconnecting_is_forgotten(self):
         from unittest.mock import patch
 
-        from kitty.domains import Domain
+        from kitty.domains import Connection, Domain
 
         replies = {}
 
@@ -879,13 +880,104 @@ class TestDomains(BaseTest):
             replies[cmd] = callback
 
         d = Domain('ssh://h')
-        d.peer_id, d.uids_to_kill = 1, {'a'}
+        d.connection, d.uids_to_kill = Connection(d), {'a'}
         with patch.object(Domain, 'request', request), patch('kitty.domains.remember_domain'), patch('kitty.domains.forget_domain') as forget:
             d.on_hello({}, None)
             # the list was requested before the program was killed, so it is still in it
             replies['list']({'groups': [{'windows': [{'uid': 'a'}]}]}, None)
         self.ae(d.program_uids, set())
         forget.assert_called_with(d.address)
+
+    def fake_domain(self):
+        from kitty.domains import Connection, Domain
+
+        class FakeConnection(Connection):
+            def __init__(self, domain):
+                super().__init__(domain)
+                self.sent, self.is_closed = [], False
+                connections.append(self)
+
+            def start(self, domain):
+                pass
+
+            def send(self, data, fd=-1):
+                if fd > -1:
+                    os.close(fd)
+                self.sent.append(json.loads(data))
+
+            def close(self):
+                super().close()
+                self.is_closed = True
+
+        connections = []
+        d = Domain('ssh://h', FakeConnection)
+        results = []
+
+        def request(cmd):
+            d.request(cmd, {}, lambda result, err: results.append((cmd, err and err.code)))
+
+        def respond(connection, cmd, **result):
+            request_id = next(m['id'] for m in connection.sent if m['cmd'] == cmd)
+            d.on_message(json.dumps({'id': request_id, 'result': result}).encode())
+
+        return d, connections, results, request, respond
+
+    def test_domain_abandoned_attempt_is_ignored(self):
+        d, connections, results, request, respond = self.fake_domain()
+        with d.without_user():
+            request('kill')
+        first = connections[-1]
+        self.assertTrue(first.is_automatic)
+        # the user wants to connect, which needs an attempt that can ask for a password
+        d.connect()
+        second = connections[-1]
+        self.ae((len(connections), first.is_closed, second.is_automatic), (2, True, False))
+        d.connect()  # it is not replaced in turn
+        self.ae(len(connections), 2)
+        # what the first one reports now does not matter
+        d.on_attempt_failed(first, 'late')
+        d.on_connection_opened(first)
+        self.ae((first.sent, results, d.connection), ([], [], second))
+        d.on_connection_opened(second)
+        self.ae([m['cmd'] for m in second.sent], ['hello'])
+        respond(second, 'hello')
+        self.ae([m['cmd'] for m in second.sent], ['hello', 'list', 'kill'])
+        respond(second, 'kill')
+        self.ae(results, [('kill', None)])
+
+    def test_domain_connection_failures(self):
+        from kitty.domains import DISCONNECTED, NEEDS_USER
+
+        d, connections, results, request, respond = self.fake_domain()
+        request('a')
+        d.on_connection_opened(connections[-1])
+        d.on_message(json.dumps({'event': 'connect-failed', 'result': {'message': 'no password', 'needs_user': True}}).encode())
+        self.ae((results, d.connection, connections[-1].is_closed), ([('a', NEEDS_USER)], None, True))
+        results.clear()
+        # the next request connects again
+        request('b')
+        self.ae(len(connections), 2)
+        d.on_connection_opened(connections[-1])
+        respond(connections[-1], 'hello')
+        self.assertTrue(d.is_connected)
+        d.disconnect('lost')
+        self.ae((results, d.is_connected), ([('b', DISCONNECTED)], False))
+
+    def test_domain_older_version_warning(self):
+        from unittest.mock import patch
+
+        from kitty.constants import version
+        from kitty.domains import Domain
+
+        d = Domain('ssh://h')
+        with patch('kitty.domains.get_boss') as get_boss:
+            notify = get_boss.return_value.notification_manager.send_old_domain_notification
+            for theirs in (list(version), [999, 0, 0]):
+                d.warn_if_older({'kitty_version': theirs})
+            notify.assert_not_called()
+            for _ in range(2):
+                d.warn_if_older({'kitty_version': [0, 1, 0]})
+            notify.assert_called_once()
 
     def test_domain_stale_exit_is_not_acknowledged(self):
         from unittest.mock import MagicMock, patch

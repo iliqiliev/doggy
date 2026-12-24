@@ -567,8 +567,8 @@ SMOOTH_SCROLL_NO_POSITION = -(2**31)
 IMAGE_KEYS = ('width', 'height', 'client_id', 'client_number', 'is_4byte_aligned', 'indexed_px_sz', 'root_frame_gap', 'current_frame_index')
 
 
-# The attributes of the layers checked by the shared tests, besides src_rect and dest_rect
-LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled', 'smooth_scroll_region')
+# The attributes of the layers checked by the shared tests, besides the rects
+LAYER_KEYS = ('group_count', 'z_index', 'image_id', 'ref_id', 'indexed_px_sz', 'is_unscaled', 'smooth_scroll_region', 'sampling_mode')
 
 
 class GraphicsFrame(TypedDict):
@@ -838,7 +838,7 @@ class BaseTest(TestCase):
         self.ae(len(expected), len(layers), f'{msg}: number of layers')
         for i, (want, got) in enumerate(zip(expected, layers)):
             for key, val in want.items():
-                if key in ('src_rect', 'dest_rect'):
+                if key in ('src_rect', 'dest_rect', 'sample_rect'):
                     if not isinstance(val, list) or len(val) != 4:
                         raise TypeError(f'{msg}: invalid {key}: {val!r}')
                     rect = cast(dict[str, float], got[key])
@@ -1140,6 +1140,7 @@ class BaseTest(TestCase):
             if 'response_code' in step:
                 response = c.wtcbuf.decode('ascii')
                 self.ae(step['response_code'], response.partition(';')[2].partition('\x1b')[0].partition(':')[0] if response else None, msg)
+            self.assertTrue(s.grman.client_id_index_is_valid(), f'{msg}: client id index')
             for key, lookup in (('images', s.grman.image_for_client_id), ('numbered_images', s.grman.image_for_client_number)):
                 for ident, expected in step.get(key, {}).items():
                     self.check_image(expected, cast(GraphicsImage | None, lookup(int(ident))), f'{msg} {key}: {ident}')

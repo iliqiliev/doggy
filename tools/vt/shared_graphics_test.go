@@ -9,6 +9,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"testing"
 )
 
 // The checks of graphics commands of the shared tests, see the description in parser_tests.json.
@@ -51,6 +52,7 @@ func (st *screen_test_state) check_graphics(step screen_test_step) {
 	if step.Drawn_layers != nil {
 		st.check_layers(step.Drawn_layers, s.update_graphics_layers(), msg+" drawn_layers")
 	}
+	check_client_id_index(t, s.grman, msg)
 	st.check_smooth_scroll(step)
 	for _, x := range []struct {
 		key    string
@@ -198,14 +200,17 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 			// numbers are compared as float64, as JSON has no integers, so that 1 and 1.0 are equal as in Python
 			var gotv any
 			switch key {
-			case "src_rect", "dest_rect":
+			case "src_rect", "dest_rect", "sample_rect":
 				var rect []float64
 				if err := json.Unmarshal(raw, &rect); err != nil || len(rect) != 4 {
 					t.Fatalf("%s: invalid %s: %s", msg, key, raw)
 				}
 				r := got.src_rect
-				if key == "dest_rect" {
+				switch key {
+				case "dest_rect":
 					r = got.dest_rect
+				case "sample_rect":
+					r = got.sample_rect
 				}
 				for j, side := range []float32{r.left, r.top, r.right, r.bottom} {
 					if math.Abs(rect[j]-float64(side)) > 0.0001 {
@@ -227,6 +232,8 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 				gotv = got.is_unscaled
 			case "smooth_scroll_region":
 				gotv = float64(got.smooth_scroll_region)
+			case "sampling_mode":
+				gotv = float64(got.sampling_mode)
 			default:
 				t.Fatalf("%s: unknown layer key: %s", msg, key)
 			}
@@ -238,5 +245,23 @@ func (st *screen_test_state) check_layers(expected []map[string]json.RawMessage,
 				t.Errorf("%s %d %s: expected %v got %v", msg, i, key, wantv, gotv)
 			}
 		}
+	}
+}
+
+// Whether images_by_client_id has exactly the images that have a client id
+func check_client_id_index(t *testing.T, gm *graphics_manager, msg string) {
+	t.Helper()
+	num := 0
+	for _, img := range gm.images {
+		if img.client_id == 0 {
+			continue
+		}
+		num++
+		if gm.images_by_client_id[img.client_id] != img {
+			t.Errorf("%s: client id index: image %d is not indexed", msg, img.client_id)
+		}
+	}
+	if num != len(gm.images_by_client_id) {
+		t.Errorf("%s: client id index: %d entries for %d images", msg, len(gm.images_by_client_id), num)
 	}
 }

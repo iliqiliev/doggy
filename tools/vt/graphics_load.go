@@ -264,7 +264,7 @@ func (self *graphics_manager) init_chunked_load(g *GraphicsCommand) (*GraphicsCo
 }
 
 // Load the data of an image, the t and T actions and queries. Matches handle_add_command()
-func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []byte, iid uint32, is_query bool) *graphics_image {
+func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []byte, iid uint32, is_query bool, keep_image uint64) *graphics_image {
 	ld := &self.currently_loading
 	tt := g.Transmission_type
 	if tt == 0 {
@@ -281,7 +281,7 @@ func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []b
 		if g.Data_width > max_image_dimension || g.Data_height > max_image_dimension {
 			return self.abort_load("EINVAL", "Image too large, width or height greater than %d", max_image_dimension)
 		}
-		self.remove_images(add_trim_predicate, 0)
+		self.remove_images(add_trim_predicate, keep_image)
 		if iid != 0 {
 			img = self.img_by_client_id(iid)
 		}
@@ -298,10 +298,10 @@ func (self *graphics_manager) handle_add_command(g *GraphicsCommand, payload []b
 			self.is_dirty = true
 		} else {
 			img = self.new_image()
-			img.client_id = iid
+			self.set_client_id(img, iid)
 			img.client_number = g.Image_number
 			if img.client_id == 0 && img.client_number != 0 {
-				img.client_id = self.get_free_client_id()
+				self.set_client_id(img, self.get_free_client_id())
 				iid = img.client_id
 			}
 		}

@@ -158,6 +158,28 @@ class TestRemoteControl(BaseTest):
                     command.response_from_kitty(boss, None, PayloadGetter(command, payload))
                 boss.change_font_size.assert_not_called()
 
+    def test_signal_child_names(self):
+        import signal
+
+        from kitty.boss import Boss as KittyBoss
+        from kitty.rc.base import RemoteControlErrorWithoutTraceback
+
+        command = command_for_name('signal-child')
+        # kitten @ sends the signal names as typed
+        window = Mock()
+        command.response_from_kitty(Mock(spec=KittyBoss), window, PayloadGetter(command, {'signals': ['sigterm', 'SIGUSR1', 'SigHup']}))
+        window.signal_child.assert_called_once_with(signal.SIGTERM, signal.SIGUSR1, signal.SIGHUP)
+        for bad in ('SIGNOPE', 'SIG_IGN', 'signal'):
+            with self.subTest(bad=bad):
+                window = Mock()
+                with self.assertRaises(RemoteControlErrorWithoutTraceback):
+                    command.response_from_kitty(Mock(spec=KittyBoss), window, PayloadGetter(command, {'signals': ['SIGTERM', bad]}))
+                window.signal_child.assert_not_called()
+        # the signal_child action in kitty.conf
+        from kitty.options.utils import signal_child_parse
+
+        self.assertEqual(signal_child_parse('signal_child', 'sigterm SIG_IGN SIGNOPE SigUsr1'), ('signal_child', (signal.SIGTERM, signal.SIGUSR1)))
+
     def test_launch_wait_for_child_to_exit(self):
         from types import SimpleNamespace
 
@@ -756,6 +778,40 @@ class TestRemoteControl(BaseTest):
                 self.ae(call.args[0], ['cat'])
                 self.ae(call.kwargs['stdin'], b'')
 
+    def test_env_removes_variables(self):
+        from types import SimpleNamespace
+
+        from kitty import child as child_module
+
+        command = command_for_name('env')
+        boss = SimpleNamespace(encryption_public_key='key', listening_on='')
+        self.set_options({'shell_integration': frozenset({'disabled'})})
+
+        def kitten_env(*args: str) -> None:
+            command.response_from_kitty(cast(Any, None), None, PayloadGetter(command, command.message_to_kitty(cast(Any, None), None, list(args))))
+
+        def window_env() -> dict[str, str]:
+            with patch.object(child_module.fast_data_types, 'get_boss', return_value=boss):
+                return child_module.Child(['/bin/sh'], '/').get_final_env()[0]
+
+        names = 'FROM_KITTY_ENV', 'FROM_CONF', 'NEW'
+        with (
+            patch.dict(os.environ, {'FROM_KITTY_ENV': 'inherited'}),
+            patch.object(child_module.default_env, 'env', None, create=True),
+            patch.object(child_module.default_env, 'lc_ctype_set_by_user', False, create=True),
+        ):
+            child_module.set_default_env({'FROM_CONF': 'conf'})  # env FROM_CONF=conf in kitty.conf
+            kitten_env('NEW=1')
+            self.ae(tuple(window_env().get(k) for k in names), ('inherited', 'conf', '1'))
+            for k in names:
+                kitten_env(k)
+                self.assertIsNone(window_env().get(k), k)
+            # a removed variable is not set, so references to it are left as is
+            kitten_env('NEW=$FROM_KITTY_ENV')
+            self.ae(window_env().get('NEW'), '$FROM_KITTY_ENV')
+            kitten_env('FROM_KITTY_ENV=again')
+            self.ae(window_env().get('FROM_KITTY_ENV'), 'again')
+
     def test_set_enabled_layouts_configured(self):
         from kitty.boss import Boss as KittyBoss
 
@@ -821,6 +877,37 @@ class TestRemoteControl(BaseTest):
         self.assertIsNotNone(window_filter)
         self.assertTrue(window_filter(self_window))
         self.assertFalse(window_filter(Mock()))
+
+    def test_ls_session_output_format_with_match(self):
+        from kitty.boss import Boss as KittyBoss
+
+        w1, w2, w3 = Mock(id=1), Mock(id=2), Mock(id=3)
+        tab = Mock(__iter__=Mock(return_value=iter([w2, w3])))
+        boss = Mock(
+            list_os_windows=Mock(return_value=[]),
+            serialize_state_as_session=Mock(return_value=['a', 'b']),
+            all_windows=[w1, w2, w3],
+            match_windows=Mock(return_value=[w2]),
+            match_tabs=Mock(return_value=[tab]),
+        )
+
+        def matched(*args: str, window=None):
+            boss.serialize_state_as_session.reset_mock()
+            self.ae(KittyBoss.call_remote_control(boss, window, ('ls', '--output-format', 'session') + args), 'a\nb')
+            boss.list_os_windows.assert_not_called()
+            return boss.serialize_state_as_session.call_args.kwargs.get('matched_windows')
+
+        self.assertIsNone(matched())
+        self.ae(matched('--self', window=w3), frozenset({w3}))
+        self.ae(matched('--match', 'id:2'), frozenset({w2}))
+        self.ae(matched('--match-tab', 'id:1'), frozenset({w2, w3}))
+
+        # An empty session is an error only when the windows are filtered
+        boss.serialize_state_as_session.return_value = []
+        self.ae(KittyBoss.call_remote_control(boss, None, ('ls', '--output-format', 'session')), '')
+        for args in (('--self',), ('--match', 'id:2'), ('--match-tab', 'id:1')):
+            with self.subTest(args=args), self.assertRaisesRegex(Exception, 'None of the matching windows'):
+                KittyBoss.call_remote_control(boss, w2, ('ls', '--output-format', 'session') + args)
 
     def test_set_os_window_title_command_is_registered(self):
         self.assertIn('set_os_window_title', all_command_names())

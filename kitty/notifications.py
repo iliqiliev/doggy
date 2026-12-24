@@ -97,8 +97,11 @@ class IconDataCache:
             with open(path, 'wb') as f:
                 f.write(data)
             self.total_size += len(data)
-            self.hash_map[data_hash] = self.hash_map.pop(data_hash, set()) | {key}  # mark this data as being used recently
+        self.hash_map[data_hash] = self.hash_map.pop(data_hash, set()) | {key}  # mark this data as being used recently
         if key:
+            if (old_hash := self.key_map.get(key)) and old_hash != data_hash:
+                # else evicting or removing the old data would also remove this key
+                self.hash_map.get(old_hash, set()).discard(key)
             self.key_map[key] = data_hash
         self.prune()
         return path
@@ -295,6 +298,7 @@ class NotificationCommand:
     def parse_metadata(self, metadata: str, prev: 'NotificationCommand') -> tuple[PayloadType, bool]:
         payload_type = PayloadType.title
         payload_is_encoded = False
+        action_changes: list[tuple[Action, bool]] = []
         if metadata:
             for part in metadata.split(':'):
                 if not part:
@@ -320,10 +324,7 @@ class NotificationCommand:
                         except ValueError:
                             pass
                         else:
-                            if remove:
-                                self.actions -= {ac}
-                            else:
-                                self.actions = self.actions.union({ac})
+                            action_changes.append((ac, remove))
                 elif k == 'o':
                     with suppress(ValueError):
                         self.only_when = OnlyWhen(v)
@@ -366,10 +367,16 @@ class NotificationCommand:
                         self.log(f'Ignoring invalid sound name in notification: {v!r}')
         if not prev.done and prev.identifier == self.identifier:
             self.merge_metadata(prev)
+        # applied after merging, so that they change the actions from the previous chunks
+        for ac, remove in action_changes:
+            if remove:
+                self.actions -= {ac}
+            else:
+                self.actions |= {ac}
         return payload_type, payload_is_encoded
 
     def merge_metadata(self, prev: 'NotificationCommand') -> None:
-        self.actions = prev.actions.union(self.actions)
+        self.actions = prev.actions
         self.title = prev.title
         self.body = prev.body
         if self.only_when is OnlyWhen.unset:
@@ -1119,6 +1126,15 @@ class NotificationManager:
         cmd.on_activation = self.desktop_integration.on_new_version_notification_activation
         self.notify_with_command(cmd, 0)
 
+    def send_old_domain_notification(self, address: str, their_version: str, our_version: str) -> None:
+        cmd = self.create_notification_cmd()
+        cmd.title = 'Domain uses an older kitty'
+        cmd.body = (
+            f'{address} uses kitty {their_version}, this is {our_version}. Some features may be missing. '
+            'Update kitten on that computer, then run there: kitten domain upgrade'
+        )
+        self.notify_with_command(cmd, 0)
+
     def is_notification_allowed(self, cmd: NotificationCommand, channel_id: int, apply_filter_rules: bool = True) -> bool:
         if cmd.only_when is not OnlyWhen.always and cmd.only_when is not OnlyWhen.unset:
             ui_state = self.channel.ui_state(channel_id)
@@ -1190,6 +1206,8 @@ class NotificationManager:
             return None
         if payload_type is PayloadType.close:
             if cmd.identifier:
+                if cmd.identifier == prev_cmd.identifier and not prev_cmd.done:
+                    self.pending_commands.pop(channel_id, None)
                 to_close = self.in_progress_notification_commands_by_client_id.get(cmd.identifier)
                 if to_close:
                     if not self.desktop_integration.close_notification(to_close.desktop_notification_id):
@@ -1197,6 +1215,10 @@ class NotificationManager:
                             self.send_closed_response(to_close.channel_id, to_close.identifier)
                         self.purge_notification(to_close)
             return None
+
+        if cmd.identifier != prev_cmd.identifier:
+            # prev_cmd is an unfinished, different notification, dont use its payload
+            prev_cmd = self.create_notification_cmd()
 
         if payload_type is PayloadType.unknown:
             self.log(f'OSC 99: unknown payload type: {payload_type}, ignoring payload')
@@ -1229,9 +1251,12 @@ class NotificationManager:
 
     def handle_notification_cmd(self, channel_id: int, osc_code: int, raw: str) -> None:
         if osc_code == 99:
-            cmd = self.pending_commands.pop(channel_id, None) or self.create_notification_cmd()
+            # queries etc. can be sent between the chunks of a notification, so
+            # keep the unfinished one unless this is another notification
+            cmd = self.pending_commands.get(channel_id) or self.create_notification_cmd()
             q = self.parse_notification_cmd(cmd, channel_id, raw)
             if q is not None:
+                self.pending_commands.pop(channel_id, None)
                 if q.done:
                     self.notify_with_command(q, channel_id)
                 else:

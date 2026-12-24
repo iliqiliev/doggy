@@ -204,6 +204,20 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     assert_events(report='x')
     reset()
 
+    # actions turned off in one chunk must stay off
+    h('d=0:i=x:a=-focus;title')
+    h('d=1:i=x:p=body;body')
+    self.ae(di.notifications, [n(body='body')])
+    activate()
+    assert_events(focus=False)
+    reset()
+
+    h('d=0:i=x:a=report;title')
+    h('d=1:a=-focus,-report:i=x:p=body;body')
+    activate()
+    assert_events(focus=False)
+    reset()
+
     h('a=report;title')
     self.ae(di.notifications, [n()])
     activate()
@@ -212,6 +226,33 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
 
     h('d=0:i=y;title')
     h('d=1:i=y:p=xxx;title')
+    self.ae(di.notifications, [n()])
+    reset()
+
+    # an unfinished notification must not leak into one with a different id
+    h('d=0:i=x;unfinished')
+    h('i=y;title')
+    self.ae(di.notifications, [n()])
+    reset()
+
+    h('d=0:i=x:p=body;unfinished')
+    h('i=y;title')
+    self.ae(di.notifications, [n()])
+    reset()
+
+    # other escape codes between the chunks do not discard the notification
+    h('d=0:i=x;ti')
+    h('i=q:p=?;')
+    h('i=q:p=alive;')
+    h('i=y:p=close;')
+    h('i=x;tle')
+    self.ae(di.notifications, [n()])
+    reset()
+
+    # but closing it does
+    h('d=0:i=x;unfinished')
+    h('i=x:p=close;')
+    h('i=x;title')
     self.ae(di.notifications, [n()])
     reset()
 
@@ -350,6 +391,28 @@ def do_test(self: 'TestNotifications', tdir: str) -> None:
     self.ae(set(dc.keys()), set(map(str, range(1, 5))))
     del dc
     self.assertFalse(os.path.exists(cache_dir))
+
+    # the same data used with multiple keys
+    dc = IconDataCache(base_cache_dir=tdir, max_cache_size=2)
+    dc.add_icon('a', b'1')
+    dc.add_icon('b', b'1')
+    self.ae(dc.get_icon('a'), dc.get_icon('b'))
+    dc.remove_icon('a')
+    self.ae(dc.get_icon('b'), '')
+    # adding already cached data marks it as recently used
+    dc.add_icon('a', b'1')
+    dc.add_icon('b', b'2')
+    dc.add_icon('a', b'1')
+    dc.add_icon('c', b'3')
+    self.ae(set(dc.keys()), {'a', 'c'})
+    self.assertTrue(os.path.exists(dc.get_icon('a')))
+    # a key re-used for other data survives eviction of its old data
+    dc.clear()
+    dc.add_icon('a', b'1')
+    dc.add_icon('a', b'2')
+    dc.add_icon('b', b'3')
+    self.ae(set(dc.keys()), {'a', 'b'})
+    del dc
 
     # Test icons
     def send_with_icon(data='', n='', g='', N=''):

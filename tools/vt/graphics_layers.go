@@ -62,6 +62,9 @@ type image_render_data struct {
 	src_rect image_rect
 	// Where to draw it, in normalized device co-ords: x is from -1 (left) to 1, y from -1 (top) to 1
 	dest_rect image_rect
+	// The image is not sampled outside this rectangle, in texture co-ords
+	sample_rect   image_rect
+	sampling_mode uint8
 	// The number of placements, starting with this one, drawn together, see grman_update_layers()
 	group_count uint32
 	z_index     int32
@@ -124,6 +127,20 @@ func (self *graphics_manager) resolve_parent_offset(ref *image_ref) (start_row, 
 		ref = parent
 	}
 	return ref.start_row + y, ref.start_column + x, has_virtual_ancestor, root_placement_of(ref), true
+}
+
+// The images of Unicode placeholders can extend past the right and bottom edges of the image, do not draw those
+// parts. Matches clip_to_image()
+func (rd *image_render_data) clip_to_image() {
+	s, d := &rd.src_rect, &rd.dest_rect
+	if s.right > 1 {
+		d.right = d.left + (d.right-d.left)*(1-s.left)/(s.right-s.left)
+		s.right = 1
+	}
+	if s.bottom > 1 {
+		d.bottom = d.top + (d.bottom-d.top)*(1-s.top)/(s.bottom-s.top)
+		s.bottom = 1
+	}
 }
 
 // The placements to draw, in the order they are drawn, for a screen of num_cols x num_rows cells of dx x dy in
@@ -205,22 +222,30 @@ func (self *graphics_manager) update_layers(
 			if r.top >= screen_bottom || r.bottom <= screen_top { // not visible
 				continue
 			}
+			// The source rectangle can be entirely outside the image
+			if ref.src_width <= 0 || ref.src_height <= 0 || ref.src_rect.left >= 1 || ref.src_rect.top >= 1 {
+				continue
+			}
 			rd := image_render_data{
 				dest_rect: r, src_rect: ref.src_rect, z_index: ref.z_index, image_id: img.internal_id, ref_id: ref.internal_id,
 				indexed_px_sz: img.indexed_px_sz, smooth_scroll_region: region_idx,
+				sample_rect: image_rect{right: 1, bottom: 1},
+			}
+			if rd.sampling_mode = ref.sampling_mode; rd.sampling_mode != uint8(sampling_linear) {
+				rd.sample_rect = ref.sample_rect
 			}
 			if img.indexed_px_sz != 0 {
 				// The rect is in normalized device co-ordinates, so allow for rounding errors
 				width_px := (r.right - r.left) / screen_width * screen_width_px
 				height_px := (r.bottom - r.top) / screen_height * screen_height_px
-				rd.is_unscaled = math.Abs(float64(width_px-ref.src_width)) < 0.01 && math.Abs(float64(height_px-ref.src_height)) < 0.01
+				rd.is_unscaled = uint32(ref.sampling_mode) == sampling_nearest || math.Abs(float64(width_px-ref.src_width)) < 0.01 && math.Abs(float64(height_px-ref.src_height)) < 0.01
 			}
+			rd.clip_to_image()
 			ans = append(ans, rd)
 			img.is_drawn = true
 		}
 		if ref_removed && len(img.refs) == 0 {
-			self.free_image_resources(img)
-			self.images = slices.Delete(self.images, i, i+1)
+			self.delete_image_at(i)
 			continue
 		}
 		i++

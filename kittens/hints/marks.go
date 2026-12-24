@@ -600,7 +600,7 @@ func mark(all_matches []Match, post_processors []PostProcessorFunc, group_proces
 		for k, v := range gd {
 			gd2[k] = v
 		}
-		if opts.Type == "regex" && len(m.Groups) > 1 && !m.HasNamedGroups() {
+		if (opts.Type == "regex" || opts.Type == "line") && len(m.Groups) > 1 && !m.HasNamedGroups() {
 			if len(m.Groups[1].Captures) == 0 {
 				// only the group is to be matched and it did not participate
 				continue
@@ -707,12 +707,12 @@ func adjust_python_offsets(text string, marks []Mark) error {
 func (self *ErrNoMatches) Error() string {
 	none_of := "matches"
 	switch self.Type {
-	case "urls":
+	case "url":
 		none_of = "URLs"
-	case "hyperlinks":
+	case "hyperlink":
 		none_of = "hyperlinks"
 	}
-	if self.Pattern != "" {
+	if self.Pattern != "" && none_of == "matches" {
 		return fmt.Sprintf("No %s found with pattern: %s", none_of, self.Pattern)
 	}
 	return fmt.Sprintf("No %s found", none_of)

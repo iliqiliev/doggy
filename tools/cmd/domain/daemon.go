@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/kovidgoyal/go-parallel"
+
+	"github.com/kovidgoyal/kitty"
 )
 
 var _ = fmt.Print
@@ -504,7 +506,12 @@ func with_args[A any](r *request, f func(*A) (any, error)) (any, error) {
 
 func (c *client) hello(args *HelloArgs) (any, error) {
 	if args.Version != protocol_version {
-		return nil, protocol_error(err_bad_version, "The daemon uses version %d of the protocol, not %d", protocol_version, args.Version)
+		// only the daemon knows which of the two is older
+		fix := "Update kitty on the computer you are connecting from"
+		if args.Version > protocol_version {
+			fix = "Update kitty or kitten on the computer the domain is on, then run there: kitten domain upgrade"
+		}
+		return nil, protocol_error(err_bad_version, "The daemon, from kitty %s, uses version %d of the protocol, not %d. %s", kitty.VersionString, protocol_version, args.Version, fix)
 	}
 	c.d.mu.Lock()
 	defer c.d.mu.Unlock()
@@ -642,10 +649,10 @@ func (c *client) attach(args *AttachArgs) (ans any, err error) {
 			w.detach()
 		}
 		size := w.size
-		r.Size, r.StateSize = &size, w.attach_viewer(w.new_viewer(c, conn))
+		r.Size, r.StateSize = &size, w.attach_viewer(w.new_viewer(c, conn, &args.Terminal))
 	} else {
 		w.detach()
-		r.StateSize = w.attach(w.new_attachment(c, conn), args)
+		r.StateSize = w.attach(w.new_attachment(c, conn, &args.Terminal), args)
 	}
 	if w.ended {
 		s := w.current_exit_status()

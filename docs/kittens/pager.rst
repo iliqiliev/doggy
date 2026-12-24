@@ -72,6 +72,9 @@ As in :program:`less`:
   for :kbd:`h` and :kbd:`l`. For :kbd:`g` and :kbd:`G` it is the line to go
   to, and for :kbd:`p` the percentage of the text.
 
+* A number typed before :kbd:`n`, :kbd:`N`, :kbd:`/` or :kbd:`?` is the number
+  of the match to go to, so :kbd:`3n` goes to the third match from here.
+
 * :kbd:`m` followed by a letter marks the position shown with it, :kbd:`'`
   followed by the letter goes back to it. :kbd:`''` goes back to where the
   view was before the last jump, such as to a match of a search, or a line.
@@ -131,6 +134,18 @@ cursor repeats the move. Other
 keys are those of the pager, a search, for example, moves the cursor to the
 match it goes to. Start the pager in cursor mode with :option:`--start-in
 <kitty +kitten pager --start-in>`.
+
+The keys above are the default ones, they can be changed in :file:`pager.conf`
+with :code:`map --mode=cursor`, using the actions listed in the :ref:`keyboard
+shortcuts <conf-kitten-pager-shortcuts>`. For example::
+
+    # also move to the next word with z
+    map --mode=cursor z cursor_word next
+    # make j scroll, as it does outside cursor mode
+    map --mode=cursor j no_op
+
+The actions of shortcuts outside cursor mode can be mapped in cursor mode too.
+A number typed before the key applies to whatever action it is mapped to.
 
 
 .. _pager_commands:

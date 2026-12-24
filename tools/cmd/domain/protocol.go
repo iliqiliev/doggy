@@ -33,6 +33,11 @@ var _ = fmt.Print
 // Changed only when a client cannot talk to the daemon at all, everything
 // else is negotiated with features. The hello, list, kill and upgrade commands must keep
 // working for all versions, as a daemon keeps running when kitty is updated.
+//
+// kitty and the daemon it talks to can be of different versions, especially for domains
+// on other computers. So add features and fields that can be ignored instead of changing
+// the version. If it has to be changed, the daemon must continue to accept clients using
+// the previous one, and kitty must be able to fall back to it.
 const protocol_version = 2
 
 // The optional parts of the protocol this daemon has
@@ -188,6 +193,12 @@ type TerminalInfo struct {
 	// The values of the terminfo capabilities for XTGETTCAP, those that are
 	// boolean and true have an empty value
 	Capabilities map[string]string `json:"capabilities,omitempty"`
+	// The optional escape code protocols the client supports, of those that the
+	// daemon has to know about. A protocol that is not listed is not supported,
+	// which is also the case for clients that do not send the list. The daemon
+	// must not tell programs that such a protocol is supported when answering
+	// queries, or use it in the state it sends to such a client.
+	Protocols []string `json:"protocols,omitempty"`
 }
 
 // Needs the socket for the window as ancillary data

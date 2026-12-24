@@ -168,7 +168,7 @@ from .launch_wrapper import user_launch_request
 from .layout.base import set_layout_options
 from .notifications import NotificationManager
 from .options.types import Options, choices_for_background_image_layout, nullable_colors
-from .options.utils import KeyboardMode, KeyDefinition, MapType, clamp_font_size
+from .options.utils import DELETE_ENV_VAR, KeyboardMode, KeyDefinition, MapType, clamp_font_size
 from .os_window_size import initial_window_size_func, remembered_window_position, remembered_window_state, window_state_from_cli
 from .popups import pad_popup, popup_for_choices, popup_for_line
 from .scrollback_pager import (
@@ -799,10 +799,13 @@ class Boss:
                         'background_opacity': bo,
                     }
 
-    def serialize_state_as_session(self, session_path: str = '', ser_opts: SaveAsSessionOptions | None = None) -> Iterator[str]:
+    def serialize_state_as_session(
+        self, session_path: str = '', ser_opts: SaveAsSessionOptions | None = None, matched_windows: frozenset[Window] | None = None
+    ) -> Iterator[str]:
         if ser_opts is None:
             ser_opts = default_save_as_session_opts()
-        matched_windows = frozenset(self.match_windows(ser_opts.match)) if ser_opts.match else None
+        if matched_windows is None and ser_opts.match:
+            matched_windows = frozenset(self.match_windows(ser_opts.match))
         s = {current_focused_os_window_id(): 2, last_focused_os_window_id(): 1}
         is_first = True
         for os_window_id in sorted(self.os_window_map, key=lambda wid: s.get(wid, 0)):
@@ -3460,8 +3463,8 @@ class Boss:
         )
 
     @ac('misc', 'Show an error message with the specified title and text')
-    def show_error(self, title: str, msg: str) -> None:
-        w = self.window_for_dispatch or self.active_window
+    def show_error(self, title: str, msg: str, window: Window | None = None) -> None:
+        w = window or self.window_for_dispatch or self.active_window
         if w:
             tab = w.tabref()
             if w is not None and tab is not None:
@@ -3985,23 +3988,16 @@ class Boss:
         stdout: int | None = None,
         stderr: int | None = None,
     ) -> None:
-        env = env or None
-        if env:
-            env_ = default_env().copy()
-            env_.update(env)
-            env = env_
+        # As for windows, see Child.get_final_env(), the variables removed with env NAME are dropped
+        env = {k: v for k, v in (default_env() | (env or {})).items() if v is not DELETE_ENV_VAR}
         if cwd_from:
             with suppress(Exception):
                 cwd = cwd_from.cwd_of_child
 
         def add_env(key: str, val: str) -> None:
-            nonlocal env
-            if env is None:
-                env = default_env().copy()
             env[key] = val
 
         def doit(activation_token: str = '') -> None:
-            nonlocal env
             pass_fds: list[int] = []
             if allow_remote_control:
                 remote = self.add_fd_based_remote_control(remote_control_passwords)

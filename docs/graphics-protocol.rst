@@ -682,6 +682,36 @@ the top-left corner, width and height of the source rectangle. The displayed
 area is the intersection of the specified rectangle with the source image
 rectangle.
 
+.. _graphics_sampling:
+
+When an image is scaled up, the pixels at the edges of the displayed area are
+normally blended with their neighbors, including neighbors that are outside the
+source rectangle. This is a problem if the image is, for example, a sprite sheet
+or texture atlas, as parts of one sprite show up at the edges of another. The
+``k`` key controls how the image is sampled when it is scaled:
+
+=======  =====================================================================
+``k``    Sampling
+=======  =====================================================================
+``0``    Linear filtering, the default.
+``1``    Linear filtering that uses only the pixels of the source rectangle, as
+         though the rectangle were an image of its own.
+``2``    Nearest neighbor, every displayed pixel is a pixel of the source
+         rectangle, without blending, as is usually wanted for pixel art. Unless
+         the scale is a whole number, some source pixels are displayed larger
+         than others.
+=======  =====================================================================
+
+For :ref:`Unicode placeholders <graphics_unicode_placeholders>`, specify ``k``
+when creating the virtual placement. They always show the whole image, so for
+them ``1`` is the same as ``0``. Other values are treated as ``0``.
+
+.. versionadded:: 1.0.0
+   Support for the ``k`` key. Terminals that do not know this key may reject
+   the whole command, so check for support with a :ref:`feature query
+   <graphics_query_features>` using ``e=p`` and the value of ``k`` to be used,
+   for example ``e=p,k=2``.
+
 You can also ask the terminal emulator to display the image in a specified rectangle
 (num of columns / num of lines), using the control codes ``c,r``. ``c`` is the number of columns
 and `r` the number of rows. The image will be scaled (enlarged/shrunk) as needed to fit
@@ -689,7 +719,9 @@ the specified area. Note that if you specify a start cell offset via the ``X,Y``
 added to the number of rows/columns. If only one of either ``r`` or ``c`` is
 specified, the other one is computed based on the source image aspect ratio, so
 that the image is displayed without distortion. When both are specified the
-image is letterboxed/pillarboxed to prevent distortion.
+image is stretched to fill the area. :ref:`Unicode placeholders
+<graphics_unicode_placeholders>` instead preserve the aspect ratio of the image,
+letterboxing/pillarboxing it as needed.
 
 Finally, you can specify the image *z-index*, i.e. the vertical stacking order. Images
 placed in the same location with different z-index values will be blended if
@@ -1315,6 +1347,7 @@ Key      Value                 Default    Description
 ``C``    Positive integer      ``0``      Cursor movement policy. ``0`` is the default, to move the cursor to after the image.
                                           ``1`` is to not move the cursor at all when placing the image.
 ``U``    Positive integer      ``0``      Set to ``1`` to create a virtual placement for a Unicode placeholder.
+``k``    Positive integer      ``0``      How to sample when scaling, see :ref:`sampling <graphics_sampling>`.
 ``z``    32-bit integer        ``0``      The *z-index* vertical stacking order of the image
 ``P``    Positive integer      ``0``      The id of a parent image for relative placement
 ``Q``    Positive integer      ``0``      The id of a placement in the parent image for relative placement

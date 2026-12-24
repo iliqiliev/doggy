@@ -11,8 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/kovidgoyal/kitty/tools/config"
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
 	"github.com/kovidgoyal/kitty/tools/utils"
 )
@@ -36,6 +38,10 @@ func press(t *testing.T, a *app, keys ...string) {
 			case "alt":
 				ev.Mods |= loop.ALT
 			}
+		}
+		// a terminal reports an upper case letter as the letter with shift
+		if r := []rune(ev.Key); len(r) == 1 && unicode.IsUpper(r[0]) {
+			ev.Key, ev.Mods = string(unicode.ToLower(r[0])), ev.Mods|loop.SHIFT
 		}
 		switch ev.Key {
 		case "esc":
@@ -74,6 +80,60 @@ func numbered_app(t *testing.T, num_lines, columns, height int) *app {
 // The first line shown, counting from zero
 func top_line(a *app) int { return a.frame.Info[0].Line }
 
+func TestCursorModeMappings(t *testing.T) {
+	a := selection_app(t, "one two three\nfour five\nsix\n", 20, 4)
+	for _, line := range []string{
+		"--mode=cursor z cursor_word next",
+		"--mode cursor g>e cursor_goto last-line",
+		// unmapped, so that it does what it does in the default mode
+		"--mode=cursor j no_op",
+		// an action of the default mode
+		"--mode=cursor x show_position",
+		// a mapping of the default mode, which does not change cursor mode
+		"w quit",
+	} {
+		if err := a.conf.Parse("map", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.conf.Parse("map", "--mode=nope z quit"); err == nil {
+		t.Fatal("an unknown mode was accepted")
+	}
+	a.conf.KeyboardShortcuts = config.ResolveShortcuts(a.conf.KeyboardShortcuts)
+	cursor := func(line, x int, keys ...string) {
+		t.Helper()
+		press(t, a, keys...)
+		p, ok := a.text_pos_at(a.visual.x, a.visual.y)
+		if !ok || p.Line != line || p.X != x {
+			t.Fatalf("%v: the cursor is at %v not %d,%d", keys, p, line, x)
+		}
+	}
+	cursor(0, 0, "c")
+	cursor(0, 4, "z")
+	cursor(0, 8, "w")
+	cursor(2, 0, "g", "e")
+	cursor(0, 0, "g", "g")
+	// a count is kept for a sequence of keys
+	cursor(1, 0, "2", "g", "g")
+	// the remapped key is a motion after y
+	press(t, a, "y", "z")
+	if a.message != "Copied 5 characters" {
+		t.Fatalf("the message is %q", a.message)
+	}
+	press(t, a, "x")
+	if a.message == "" || a.visual == nil {
+		t.Fatal("the action of the default mode was not done")
+	}
+	// j scrolls, as in the default mode, and there is nothing to scroll
+	cursor(1, 0, "j")
+	help := help_text(a.conf, 0)
+	for _, expected := range []string{"w z", "gg", "ge"} {
+		if !strings.Contains(help, expected) {
+			t.Fatalf("%q is not in the help:\n%s", expected, help)
+		}
+	}
+}
+
 func TestCounts(t *testing.T) {
 	a := numbered_app(t, 100, 20, 10)
 	check := func(line int, keys ...string) {
@@ -109,6 +169,44 @@ func TestCounts(t *testing.T) {
 	check(13, "3", "x", "j")
 }
 
+func TestRepeatCounts(t *testing.T) {
+	// matches on the lines 5, 25, ... 185
+	var b strings.Builder
+	for i := range 200 {
+		b.WriteString(utils.IfElse(i%20 == 5, "needle\n", "hay\n"))
+	}
+	for _, incremental := range []bool{true, false} {
+		a := selection_app(t, b.String(), 20, 10)
+		a.conf.Incremental_search = incremental
+		check := func(line int, message string, keys ...string) {
+			t.Helper()
+			press(t, a, keys...)
+			wait_until(t, a, "the match is found", func() bool { return a.jump == nil })
+			if top_line(a) != line || a.message != message {
+				t.Fatalf("incremental: %v %v: line %d %q is shown, not %d %q", incremental, keys, top_line(a), a.message, line, message)
+			}
+		}
+		check(45, "", "3", "/", "n", "e", "e", "d", "l", "e", "enter")
+		check(105, "", "3", "n")
+		check(65, "", "2", "shift+n")
+		// the last search again
+		check(105, "", "2", "/", "enter")
+		check(5, "wrapped to the top", "5", "n")
+		check(165, "wrapped to the bottom", "2", "shift+n")
+		// a count of many times around the 10 matches
+		check(5, "wrapped to the top", "1", "0", "0", "0", "0", "0", "0", "2", "n")
+	}
+
+	// going back several man pages, at most to the first one
+	a := numbered_app(t, 10, 20, 10)
+	first, second := a.new_document(NewSource(), "first"), a.new_document(NewSource(), "second")
+	a.man.back = []*document{first, second}
+	press(t, a, "5", "ctrl+t")
+	if a.document != first || len(a.man.back) != 0 {
+		t.Fatalf("%q is shown, with %d pages to go back to", a.name, len(a.man.back))
+	}
+}
+
 func TestSidewaysKeys(t *testing.T) {
 	a := selection_app(t, strings.Repeat("0123456789", 10)+"\nshort\n", 20, 4)
 	check := func(x int, keys ...string) {
@@ -128,6 +226,11 @@ func TestSidewaysKeys(t *testing.T) {
 	check(13, "3", "l")
 	check(9, "4", "h")
 	check(0, "h")
+	// which multiplies the columns of a mapping that has a number of them
+	a.count = 3
+	if err := a.dispatch_action("scroll_sideways", "4"); err != nil || a.view.X() != 12 {
+		t.Fatalf("the first column shown is %d: %v", a.view.X(), err)
+	}
 }
 
 func TestCommands(t *testing.T) {
@@ -1208,6 +1311,11 @@ func TestFilter(t *testing.T) {
 		t.Fatalf("the filter is not shown: %q", s)
 	}
 	a.columns = 40
+	// There is no file to reload for filtered STDIN.
+	press(t, a, ":", "e", "enter")
+	if a.message != "No file to read again" || a.filter == nil {
+		t.Fatalf(":edit on filtered STDIN: %q, filter: %v", a.message, a.filter != nil)
+	}
 	// the numbers of the lines are those of the text filtered
 	press(t, a, "-", "shift+n")
 	if !strings.HasPrefix(a.frame.Rows[0], "      2 ") {
@@ -1385,6 +1493,13 @@ func TestFiles(t *testing.T) {
 	if s := a.file_status(); s != "(file 2 of 3)" {
 		t.Fatalf("the status is %q", s)
 	}
+	// :edit reads the file again even when only matching lines are shown.
+	press(t, a, "&", "b", "enter")
+	wait_until(t, a, "the filter is done", func() bool { return a.input_done.Load() })
+	check(p1, "bee\n", 0)
+	write("b", "new\nmatch\n")
+	command("e")
+	check(p1, "new\nmatch\n", 0)
 	// where a file was shown is kept
 	command("N")
 	check(p0, a0, 2)
@@ -1447,6 +1562,13 @@ func TestFiles(t *testing.T) {
 	wait_until(t, a, "the search is done", func() bool { return a.jump == nil })
 	if a.name != p2 || a.message != "Pattern not found: match" {
 		t.Fatalf("%q %q", a.name, a.message)
+	}
+	// a count goes on across the files
+	command("fir")
+	press(t, a, "2", "alt+n")
+	wait_until(t, a, "the match is found", func() bool { return a.jump == nil && a.input_done.Load() })
+	if a.name != p2 {
+		t.Fatalf("%q is shown", a.name)
 	}
 	command("fir")
 	press(t, a, "/")

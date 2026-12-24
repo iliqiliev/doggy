@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .child import BaseChild, PreparedCommand, ProcessDesc
 from .config import atomic_save
-from .constants import cache_dir, clear_handled_signals, is_windows, kitten_exe
+from .constants import cache_dir, clear_handled_signals, is_windows, kitten_exe, str_version, version
 from .fast_data_types import (
     GLFW_FKEY_ENTER,
     GLFW_FKEY_KP_ENTER,
@@ -54,6 +54,9 @@ if TYPE_CHECKING:
 
 PROTOCOL_VERSION = 2  # must be the same as protocol_version in protocol.go
 DEFAULT_GROUP = 'default'
+# The optional escape code protocols supported by this kitty that the daemon has
+# to know about, see TerminalInfo.Protocols in protocol.go
+SUPPORTED_PROTOCOLS: tuple[str, ...] = ()
 START_TIMEOUT = 20.0  # seconds, longer than that of the kitten that starts the daemon
 MIN_RETRY_DELAY = 0.5
 MAX_RETRY_DELAY = 30.0
@@ -132,6 +135,7 @@ class TerminalInfo(TypedDict):
     da1: str
     color_scheme: str
     capabilities: dict[str, str]
+    protocols: list[str]
 
 
 class QueuedRequest(NamedTuple):
@@ -183,6 +187,7 @@ def terminal_info() -> TerminalInfo:
         'da1': da1(opts),
         'color_scheme': f'?997;{1 if cp.configured_default_bg.is_dark else 2}n',
         'capabilities': {'TN': names[0], 'name': names[0]} | queryable_capability_values(),
+        'protocols': list(SUPPORTED_PROTOCOLS),
     }
 
 
@@ -243,19 +248,181 @@ def display_name_of_domain(address: str) -> str:
     return names[0] if names else address
 
 
+class Connection:
+    """One attempt to connect to the daemon of a domain and, if it succeeds, the resulting connection.
+    A subclass provides the transport, reporting to the domain with on_connection_opened() and
+    on_attempt_failed(). Responses and events are given to Domain.on_message() and the loss of
+    the connection to Domain.disconnect()."""
+
+    # The id of the socket, if the transport has one
+    peer_id = 0
+    # For the window in which the user logs in
+    prompt_fd = -1
+    # On the computer the daemon runs on, known once it has answered
+    daemon_pid = 0
+
+    def __init__(self, domain: 'Domain') -> None:
+        # Whether messages can be sent
+        self.is_open = False
+        # Whether the daemon has answered
+        self.is_established = False
+        # Whether the attempt cannot ask the user anything, which is only ever
+        # needed to connect to another computer
+        self.is_automatic = domain.is_remote and domain.is_automatic
+
+    def start(self, domain: 'Domain') -> None:
+        raise NotImplementedError
+
+    def send(self, data: bytes, fd: int = -1) -> None:
+        """Takes ownership of fd"""
+        raise NotImplementedError
+
+    def close_prompt(self) -> None:
+        if self.prompt_fd > -1:
+            os.close(self.prompt_fd)
+            self.prompt_fd = -1
+
+    def close(self) -> None:
+        self.close_prompt()
+        self.is_open = False
+
+
+class SocketConnection(Connection):
+    """A socket that is handled by the talk thread of the child monitor"""
+
+    def start_talking(self, domain: 'Domain', control_fd: int) -> None:
+        """Takes ownership of control_fd, which is a socket connected to the daemon"""
+        self.peer_id = get_boss().child_monitor.inject_peer(control_fd, True)
+        if not self.peer_id:
+            raise OSError('too many connections')
+        domain.on_connection_opened(self)
+
+    def send(self, data: bytes, fd: int = -1) -> None:
+        # if this fails domain_connection_closed() will be called or has been queued
+        send_message_to_domain(self.peer_id, data, fd)
+
+    def fail_later(self, domain: 'Domain', reason: str) -> None:
+        add_timer(partial(self.failed, domain, reason), 0, False)
+
+    def failed(self, domain: 'Domain', reason: str, timer_id: int | None = None) -> None:
+        domain.on_attempt_failed(self, reason)
+
+    def close(self) -> None:
+        super().close()
+        if self.peer_id:
+            close_connection_to_domain(self.peer_id)  # does nothing if it is already closed
+            self.peer_id = 0
+
+
+class LocalConnection(SocketConnection):
+    """To a daemon on this computer, which is started if needed"""
+
+    start_timer = 0
+    is_abandoned = False
+
+    def start(self, domain: 'Domain') -> None:
+        cmd = [kitten_exe(), 'domain', 'serve', '--background', '--', domain.address]
+        try:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=clear_handled_signals)
+        except OSError as err:
+            self.fail_later(domain, f'Failed to run {cmd[0]} with error: {err}')
+            return
+        self.start_timer = add_timer(partial(self.failed, domain, 'Timed out waiting for the daemon to start'), START_TIMEOUT, False)
+        get_boss().monitor_pid(p.pid, partial(self.on_started, domain, p))
+
+    def on_started(self, domain: 'Domain', p: 'subprocess.Popen[bytes]', wait_status: int, err: Exception | None) -> None:
+        p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
+        if p.stdout is None or p.stderr is None:
+            return
+        with p.stdout, p.stderr:
+            if self.is_abandoned:
+                return  # timed out, for example
+            self.remove_start_timer()
+            output, errors = p.stdout.read(), p.stderr.read().decode('utf-8', 'replace').strip()
+        if p.returncode != 0:
+            self.failed(domain, errors.splitlines()[-1] if errors else 'The daemon failed to start')
+            return
+        try:
+            r: StartResult = json.loads(output)
+            self.connect_to_socket(domain, r)
+        except (OSError, ValueError, KeyError) as e:
+            self.failed(domain, f'Failed to connect to the daemon with error: {e}')
+
+    def connect_to_socket(self, domain: 'Domain', r: StartResult) -> None:
+        path = r['socket']
+        if path.startswith('@'):
+            path = '\0' + path[1:]
+        with socket.socket(socket.AF_UNIX) as s:
+            s.setblocking(False)  # connecting to a UNIX socket either succeeds or fails immediately
+            s.connect(path)
+            if (uid := peer_uid(s.fileno())) != os.geteuid():
+                raise OSError(f'the daemon is run by another user, with uid: {uid}')
+            self.start_talking(domain, s.detach())
+        if r['started']:
+            # so that it is not killed along with kitty
+            with suppress(NotImplementedError, OSError):
+                systemd_move_pid_into_new_scope(r['pid'], f'kitty-domain-{r["pid"]}.scope', f'kitty daemon for the domain: {domain.address}')
+
+    def remove_start_timer(self) -> None:
+        if self.start_timer:
+            remove_timer(self.start_timer)
+            self.start_timer = 0
+
+    def close(self) -> None:
+        self.is_abandoned = True
+        self.remove_start_timer()
+        super().close()
+
+
+class ConnectorConnection(SocketConnection):
+    """To a daemon on another computer, via a kitten that runs ssh"""
+
+    connector: 'subprocess.Popen[bytes] | None' = None
+
+    def start(self, domain: 'Domain') -> None:
+        ours, theirs = socket.socketpair()
+        prompt, theirs_for_prompt = socket.socketpair()
+        with ours, theirs, prompt, theirs_for_prompt:
+            cmd = [kitten_exe(), 'domain', 'connector', f'--control-fd={theirs.fileno()}', f'--prompt-fd={theirs_for_prompt.fileno()}']
+            if not self.is_automatic:
+                cmd.append('--interactive')
+            cmd += ['--', domain.address]
+            try:
+                self.connector = p = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    pass_fds=(theirs.fileno(), theirs_for_prompt.fileno()),
+                    preexec_fn=clear_handled_signals,
+                    start_new_session=True,  # so that it can send what is pending when kitty quits
+                )
+                # it exits when the connection and its prompt are closed
+                get_boss().monitor_pid(p.pid, partial(self.on_connector_exit, p))
+                ours.setblocking(False)
+                prompt.setblocking(False)
+                self.prompt_fd = prompt.detach()
+                self.start_talking(domain, ours.detach())
+            except OSError as err:
+                self.fail_later(domain, f'Failed to run {cmd[0]} with error: {err}')
+
+    def on_connector_exit(self, p: 'subprocess.Popen[bytes]', wait_status: int, err: Exception | None) -> None:
+        # the end of the connection is noticed on its socket
+        p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
+
+
 class Domain:
     """The connection to the daemon of a domain, made when first needed"""
 
-    def __init__(self, address: str) -> None:
+    def __init__(self, address: str, connection_type: 'Callable[[Domain], Connection] | None' = None) -> None:
         self.address = address
         # Whether the daemon runs on another computer
         self.is_remote = is_remote_domain(address)
+        # How to connect to the daemon, tests use this to replace it
+        self.connection_type = connection_type or (ConnectorConnection if self.is_remote else LocalConnection)
         # Whether the user did not ask for the current attempt to connect
         self.is_automatic = False
         # Identifies this kitty even if the daemon does not know yet that a previous connection is gone
         self.client_id = uuid4().hex
-        # For the window in which the user logs in
-        self.prompt_fd = -1
         self.login_window_id = 0
         # What is running in it, as far as is known, used only if it is on another computer
         self.program_uids: set[str] = set()
@@ -266,10 +433,8 @@ class Domain:
         self.children: list[DomainChild] = []
         # What else needs the connection, even while it has no requests, such as when asking the user what to open
         self.users: set[object] = set()
-        self.peer_id = 0
-        self.connecting = False
-        # Whether the current attempt to connect cannot ask the user anything
-        self.is_attempt_automatic = False
+        # The current attempt to connect, or the connection
+        self.connection: Connection | None = None
         self.last_request_id = 0
         self.waiting: dict[int, Callback] = {}
         self.queue: list[QueuedRequest] = []
@@ -278,12 +443,20 @@ class Domain:
         self.retry_delay = MIN_RETRY_DELAY
         self.retry_timer = 0
         self.retry_callbacks: list[Callable[[], None]] = []
-        self.start_timer = 0
         # The exit codes of programs that ended before the response with their uid was received
         self.early_exits: dict[str, int] = {}
         self.features: frozenset[str] = frozenset()
+        self.warned_about_old_version = False
         # The layouts the daemon has from this kitty, by group and id
         self.sent_layouts: dict[tuple[str, str], str] = {}
+
+    @property
+    def peer_id(self) -> int:
+        return 0 if self.connection is None else self.connection.peer_id
+
+    @property
+    def is_connected(self) -> bool:
+        return self.connection is not None and self.connection.is_established
 
     def request(self, cmd: str, args: Mapping[str, JSONValue], callback: Callback = ignore_result, fd: int = -1) -> None:
         """Takes ownership of fd, which is sent with the request. The callback is always called, later."""
@@ -292,7 +465,7 @@ class Domain:
         if fd > -1:
             self.request_fds[self.last_request_id] = fd
         q = QueuedRequest(json.dumps({'id': self.last_request_id, 'cmd': cmd, 'args': args}).encode(), self.last_request_id)
-        if self.peer_id and not self.connecting:
+        if self.is_connected:
             self.send(q)
         else:
             self.queue.append(q)
@@ -311,7 +484,10 @@ class Domain:
             except OSError:
                 del self.request_fds[q.request_id]
         # if this fails domain_connection_closed() will be called or has been queued
-        send_message_to_domain(self.peer_id, q.data, fd)
+        if (connection := self.connection) is not None:
+            connection.send(q.data, fd)
+        elif fd > -1:
+            os.close(fd)
 
     def close_request_fd(self, request_id: int) -> None:
         if (fd := self.request_fds.pop(request_id, -1)) > -1:
@@ -319,74 +495,29 @@ class Domain:
 
     # Connecting {{{
     def connect(self) -> None:
-        if self.connecting:
-            if self.is_automatic or not self.is_attempt_automatic:
+        if (current := self.connection) is not None:
+            if current.is_established or self.is_automatic or not current.is_automatic:
                 return
             # It fails if the user is needed, so it is replaced now that they want to connect
             self.abandon_attempt()
-        self.connecting = True
-        if is_windows:
+        self.connection = connection = self.connection_type(self)
+        if is_windows and isinstance(connection, SocketConnection):
             # The daemon passes file descriptors over UNIX sockets, which Windows cannot do
-            add_timer(partial(self.starting_failed, _('Domains are not supported on Windows')), 0, False)
+            connection.fail_later(self, _('Domains are not supported on Windows'))
             return
-        if self.is_remote:
-            self.connect_to_other_computer()
-            return
-        cmd = [kitten_exe(), 'domain', 'serve', '--background', '--', self.address]
-        try:
-            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=clear_handled_signals)
-        except OSError as err:
-            add_timer(partial(self.starting_failed, f'Failed to run {cmd[0]} with error: {err}'), 0, False)
-            return
-        self.start_timer = add_timer(partial(self.starting_failed, 'Timed out waiting for the daemon to start'), START_TIMEOUT, False)
-        get_boss().monitor_pid(p.pid, partial(self.on_started, p, self.start_timer))
+        connection.start(self)
 
     def abandon_attempt(self) -> None:
-        # The connector then exits, as closing the connection and its prompt tells it to
-        if self.peer_id:
-            close_connection_to_domain(self.peer_id)
-            self.peer_id = 0
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
         self.waiting = {k: v for k, v in self.waiting.items() if v != self.on_hello}
-
-    def connect_to_other_computer(self) -> None:
-        self.is_attempt_automatic = self.is_automatic
-        ours, theirs = socket.socketpair()
-        prompt, theirs_for_prompt = socket.socketpair()
-        with ours, theirs, prompt, theirs_for_prompt:
-            cmd = [kitten_exe(), 'domain', 'connector', f'--control-fd={theirs.fileno()}', f'--prompt-fd={theirs_for_prompt.fileno()}']
-            if not self.is_automatic:
-                cmd.append('--interactive')
-            cmd += ['--', self.address]
-            try:
-                p = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    pass_fds=(theirs.fileno(), theirs_for_prompt.fileno()),
-                    preexec_fn=clear_handled_signals,
-                    start_new_session=True,  # so that it can send what is pending when kitty quits
-                )
-                get_boss().monitor_pid(p.pid, partial(self.on_connector_exit, p))
-                ours.setblocking(False)
-                prompt.setblocking(False)
-                self.close_prompt()
-                self.prompt_fd = prompt.detach()
-                self.start_talking(ours.detach())
-            except OSError as err:
-                add_timer(partial(self.starting_failed, f'Failed to run {cmd[0]} with error: {err}'), 0, False)
-
-    def on_connector_exit(self, p: 'subprocess.Popen[bytes]', wait_status: int, err: Exception | None) -> None:
-        # the end of the connection is noticed on its socket
-        p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
-
-    def close_prompt(self) -> None:
-        if self.prompt_fd > -1:
-            os.close(self.prompt_fd)
-            self.prompt_fd = -1
 
     def show_prompt(self) -> None:
         """Let the user log in"""
-        fd, self.prompt_fd = self.prompt_fd, -1
+        if self.connection is None:
+            return
+        fd, self.connection.prompt_fd = self.connection.prompt_fd, -1
         if fd < 0:
             return
         boss = get_boss()
@@ -400,49 +531,12 @@ class Domain:
             return
         tab.add_domain_window(LoginChild(fd), f'Log in to {display_name_of_domain(self.address)}', overlay_for=window.id)
 
-    def starting_failed(self, reason: str, timer_id: int | None = None) -> None:
-        self.start_timer = 0
-        self.on_connection_closed(reason)
-
-    def on_started(self, p: 'subprocess.Popen[bytes]', timer_id: int, wait_status: int, err: Exception | None) -> None:
-        p.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
-        if p.stdout is None or p.stderr is None:
+    def on_connection_opened(self, connection: 'Connection') -> None:
+        """The transport can now send, the daemon has yet to answer"""
+        if connection is not self.connection:
+            connection.close()  # it was abandoned
             return
-        with p.stdout, p.stderr:
-            if timer_id != self.start_timer:
-                return  # timed out
-            remove_timer(self.start_timer)
-            self.start_timer = 0
-            output, errors = p.stdout.read(), p.stderr.read().decode('utf-8', 'replace').strip()
-        if p.returncode != 0:
-            self.on_connection_closed(errors.splitlines()[-1] if errors else 'The daemon failed to start')
-            return
-        try:
-            r: StartResult = json.loads(output)
-            self.connect_to_socket(r)
-        except (OSError, ValueError, KeyError) as e:
-            self.on_connection_closed(f'Failed to connect to the daemon with error: {e}')
-
-    def connect_to_socket(self, r: StartResult) -> None:
-        path = r['socket']
-        if path.startswith('@'):
-            path = '\0' + path[1:]
-        with socket.socket(socket.AF_UNIX) as s:
-            s.setblocking(False)  # connecting to a UNIX socket either succeeds or fails immediately
-            s.connect(path)
-            if (uid := peer_uid(s.fileno())) != os.geteuid():
-                raise OSError(f'the daemon is run by another user, with uid: {uid}')
-            self.start_talking(s.detach())
-        if r['started']:
-            # so that it is not killed along with kitty
-            with suppress(NotImplementedError, OSError):
-                systemd_move_pid_into_new_scope(r['pid'], f'kitty-domain-{r["pid"]}.scope', f'kitty daemon for the domain: {self.address}')
-
-    def start_talking(self, control_fd: int) -> None:
-        """Takes ownership of control_fd, which is a socket connected to the daemon"""
-        self.peer_id = get_boss().child_monitor.inject_peer(control_fd, True)
-        if not self.peer_id:
-            raise OSError('too many connections')
+        connection.is_open = True
         self.last_request_id += 1
         self.waiting[self.last_request_id] = self.on_hello
         args = {
@@ -454,18 +548,26 @@ class Domain:
             'client_id': self.client_id,
             'acknowledges_exits': True,
         }
-        send_message_to_domain(self.peer_id, json.dumps({'id': self.last_request_id, 'cmd': 'hello', 'args': args}).encode())
+        connection.send(json.dumps({'id': self.last_request_id, 'cmd': 'hello', 'args': args}).encode())
+
+    def on_attempt_failed(self, connection: 'Connection', reason: str) -> None:
+        if connection is self.connection:  # it was not abandoned
+            self.disconnect(reason)
 
     def on_hello(self, result: Result, err: DomainError | None) -> None:
         if err is not None:
             if err.code not in CONNECTION_ERRORS:
                 self.disconnect(str(err))
             return
-        self.connecting = False
+        if (connection := self.connection) is None:
+            return
+        connection.is_established = True
+        connection.daemon_pid = cast(int, result.get('pid') or 0)
         self.features = frozenset(cast(list[str], result.get('features') or ()))
         self.retry_delay = MIN_RETRY_DELAY
-        self.close_prompt()
+        connection.close_prompt()
         if self.is_remote:
+            self.warn_if_older(result)
             self.ended_uids.clear()
             self.request('list', {}, self.on_list_of_programs)
             for c in self.children:
@@ -477,6 +579,12 @@ class Domain:
         for uid in uids.difference(c.uid for c in self.children):  # unless it was opened again
             self.kill(uid)
         self.retry_now()  # windows waiting to connect again
+
+    def warn_if_older(self, result: Result) -> None:
+        theirs = tuple(cast(Sequence[int], result.get('kitty_version') or ()))
+        if theirs and theirs < tuple(version) and not self.warned_about_old_version:
+            self.warned_about_old_version = True
+            get_boss().notification_manager.send_old_domain_notification(self.address, '.'.join(map(str, theirs)), str_version)
 
     # }}}
 
@@ -520,14 +628,11 @@ class Domain:
         elif event == 'process-info' and child is not None:
             child.process_info = cast(ProcessInfo, data)
 
-    def disconnect(self, reason: str, code: str = DISCONNECTED) -> None:
-        if self.peer_id:
-            close_connection_to_domain(self.peer_id)
-        self.on_connection_closed(reason, code)
-
-    def on_connection_closed(self, reason: str = 'The connection to the daemon was lost', code: str = DISCONNECTED) -> None:
-        self.peer_id, self.connecting = 0, False
-        self.close_prompt()
+    def disconnect(self, reason: str = 'The connection to the daemon was lost', code: str = DISCONNECTED) -> None:
+        """Close the connection or the attempt to make it, or forget it if it is already closed"""
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
         self.sent_layouts.clear()
         self.queue = []
         request_fds, self.request_fds = self.request_fds, {}
@@ -580,14 +685,14 @@ class Domain:
 
     def disconnect_if_unused(self) -> None:
         # the daemon keeps running as long as it has clients
-        if self.peer_id and not self.children and not self.waiting and not self.users:
-            peer_id, self.peer_id = self.peer_id, 0
+        if (c := self.connection) is not None and c.is_open and not self.children and not self.waiting and not self.users:
+            self.connection = None
             self.sent_layouts.clear()
-            close_connection_to_domain(peer_id)
+            c.close()
 
     def kill(self, uid: str) -> None:
         """End the program, unless it is being used by another kitty that took control while this one was disconnected"""
-        if is_connected := bool(self.peer_id and not self.connecting):
+        if is_connected := self.is_connected:
             self.program_ended(uid)
 
         def on_result(result: Result, err: DomainError | None) -> None:
@@ -638,7 +743,7 @@ class Domain:
 
     def send_layout(self, group: str, layout_id: str, layout: str, uids: list[str]) -> None:
         key = group, layout_id
-        if not self.peer_id or self.connecting or FEATURE_LAYOUTS not in self.features or self.sent_layouts.get(key) == layout:
+        if not self.is_connected or FEATURE_LAYOUTS not in self.features or self.sent_layouts.get(key) == layout:
             return
         self.sent_layouts[key] = layout
 
@@ -676,7 +781,7 @@ class Domains:
 
     def on_connection_closed(self, peer_id: int) -> None:
         if (d := self.for_peer(peer_id)) is not None:
-            d.on_connection_closed()
+            d.disconnect()
 
     # Saving how the windows are arranged {{{
     def on_layout_change(self) -> None:
@@ -813,6 +918,8 @@ class DomainChild(BaseChild):
     can_run_again: bool = False
     # Whether the window shows why it is disconnected
     has_message: bool = False
+    # Why attaching failed because of the connection, until attaching succeeds
+    connection_error: DomainError | None = None
     # For the daemon, until it is sent
     socket_fd: int = -1
 
@@ -937,7 +1044,7 @@ class DomainChild(BaseChild):
     def mark_terminal_ready(self) -> None:
         if self.command is None or self.state is not State.not_started:
             return
-        if self.domain.is_remote and (self.domain.connecting or not self.domain.peer_id):
+        if self.domain.is_remote and not self.domain.is_connected:
             self.show_message(f'Connecting to {display_name_of_domain(self.domain.address)}…')
         self.connect(not self.uid)
 
@@ -1139,16 +1246,19 @@ class DomainChild(BaseChild):
                 else:
                     self.set_controlled_elsewhere()
             elif err.code == NEEDS_USER:
+                self.connection_error = err
                 self.state = State.reconnecting
                 self.show_message(f'Not connected to the domain {self.domain.address}: {err}\nPress Enter to connect.')
                 self.domain.retry_when_asked(self.reconnect)
             else:
+                self.connection_error = err
                 self.state = State.reconnecting
                 if not self.has_message:
                     self.show_message(f'Disconnected from the domain {self.domain.address}: {err}\nReconnecting, press Enter to try now.')
                 self.domain.retry_later(self.reconnect)
             return
         self.has_message = self.run_if_gone = False
+        self.connection_error = None
         self.remote_pid = cast(int, result['pid'])
         self.state_sent_at = now = monotonic()
         self.state_parse_time = STATE_PARSE_TIME

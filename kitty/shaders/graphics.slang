@@ -15,9 +15,12 @@ extern static const bool texture_is_not_premultiplied = true;
 struct Params {
     float4 src_rect;
     float4 dest_rect;
+    // The image is not sampled outside this rectangle, in texture co-ords
+    float4 sample_rect;
     float3 amask_fg;
     float4 amask_bg_premult;
     float extra_alpha;
+    uint is_nearest;
 };
 [[vk::push_constant]]
 ConstantBuffer<Params> uniforms;
@@ -42,6 +45,12 @@ uniform Sampler2D image; // binding slots: see SHADER_BINDING_SLOTS in slang.py
 float4
 fragment_main(float2 texcoord: TEXCOORD)
     : SV_Target {
+    texcoord = clamp(texcoord, uniforms.sample_rect.xy, uniforms.sample_rect.zw);
+    if (uniforms.is_nearest != 0) {
+        // Sampling at the center of a pixel reads only that pixel
+        const float2 size = float2(texture_size(image));
+        texcoord = (floor(texcoord * size) + 0.5) / size;
+    }
     float4 color = image.Sample(texcoord);
     if (is_alpha_mask) {
         color = float4(uniforms.amask_fg, color.r);

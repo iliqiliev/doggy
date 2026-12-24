@@ -117,6 +117,8 @@ grman_alloc(bool for_paused_rendering) {
         Py_CLEAR(self);
         return NULL;
     }
+    vt_init(&self->images_by_internal_id);
+    vt_init(&self->images_by_client_id);
     static uint32_t cache_namespace_counter = 0;
     self->cache_namespace = ++cache_namespace_counter;
     if (!for_paused_rendering) {
@@ -126,7 +128,6 @@ grman_alloc(bool for_paused_rendering) {
             return NULL;
         }
     }
-    vt_init(&self->images_by_internal_id);
     return self;
 }
 
@@ -227,6 +228,7 @@ static void
 free_all_images(GraphicsManager *self) {
     iter_images(self) free_image(self, i.data->val);
     vt_cleanup(&self->images_by_internal_id);
+    vt_cleanup(&self->images_by_client_id);
 }
 
 static void
@@ -244,10 +246,25 @@ img_by_internal_id(const GraphicsManager *self, id_type id) {
     return vt_is_end(i) ? NULL : i.data->val;
 }
 
+// Images without a client id cannot be referred to by one, so there is none for zero
 static Image *
 img_by_client_id(const GraphicsManager *self, uint32_t id) {
-    iter_images(((GraphicsManager *)self)) if (i.data->val->client_id == id) return i.data->val;
-    return NULL;
+    if (!id) return NULL;
+    client_id_map_itr i = vt_get((client_id_map *)&self->images_by_client_id, id);
+    return vt_is_end(i) ? NULL : i.data->val;
+}
+
+// Give an image of self that has no client id one, which no other image of self may have
+static void
+set_client_id(GraphicsManager *self, Image *img, uint32_t id) {
+    img->client_id = id;
+    if (id && vt_is_end(vt_insert(&self->images_by_client_id, id, img))) fatal("Out of memory");
+}
+
+static void
+add_image(GraphicsManager *self, Image *img) {
+    if (vt_is_end(vt_insert(&self->images_by_internal_id, img->internal_id, img))) fatal("Out of memory");
+    set_client_id(self, img, img->client_id);
 }
 
 static Image *
@@ -281,6 +298,8 @@ set_layers_dirty(GraphicsManager *self) {
 
 static image_map_itr
 remove_image_itr(GraphicsManager *self, image_map_itr i) {
+    const uint32_t client_id = i.data->val->client_id;
+    if (client_id) vt_erase(&self->images_by_client_id, client_id);
     free_image(self, i.data->val);
     set_layers_dirty(self);
     return vt_erase_itr(&self->images_by_internal_id, i);
@@ -340,7 +359,7 @@ grman_pause_rendering(GraphicsManager *self, GraphicsManager *dest) {
             }
         }
         clone->texture = incref_texture_ref(img->texture);
-        vt_insert(&dest->images_by_internal_id, clone->internal_id, clone);
+        add_image(dest, clone);
     }
 }
 
@@ -423,12 +442,9 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
         Image *img = i.data->val;
         const uint32_t client_id = pager_client_id(img);
         if (!img->root_frame_data_loaded || (only_placed && !vt_size(&img->refs_by_internal_id)) || !client_id) continue;
-        if (only_new) {
-            // dest has a copy of it with the id the text refers to it with
-            Image *existing = img_by_client_id(dest, client_id);
-            if (existing && existing->data_id == img->data_id) continue;
-            if (existing) remove_image(dest, existing);
-        }
+        Image *existing = img_by_client_id(dest, client_id);
+        // dest has a copy of it with the id the text refers to it with
+        if (only_new && existing && existing->data_id == img->data_id) continue;
         Image *clone = calloc(1, sizeof(Image));
         if (!clone) fatal("Out of memory");
         memcpy(clone, img, sizeof(*clone));
@@ -461,11 +477,14 @@ grman_copy_images_for_pager(GraphicsManager *self, GraphicsManager *dest, bool o
         if (!ok) {
             clone->texture = NULL;
             if (PyErr_Occurred()) PyErr_Print();
+            clone->used_storage = 0; // it was never added to that of dest
             free_image(dest, clone);
             continue;
         }
         clone->texture = incref_texture_ref(img->texture);
-        if (vt_is_end(vt_insert(&dest->images_by_internal_id, clone->internal_id, clone))) fatal("Out of memory");
+        // the copy replaces the image of dest with the id, as transmitting an image with it would
+        if (existing) remove_image(dest, existing);
+        add_image(dest, clone);
         dest->used_storage += clone->used_storage;
     }
 }
@@ -822,8 +841,9 @@ find_or_create_image(GraphicsManager *self, uint32_t id, bool *existing) {
     if (!ans) fatal("Out of memory allocating Image object");
     ans->internal_id = next_id(&self->image_id_counter);
     ans->texture = new_texture_ref();
+    ans->client_id = id;
     vt_init(&ans->refs_by_internal_id);
-    if (vt_is_end(vt_insert(&self->images_by_internal_id, ans->internal_id, ans))) fatal("Out of memory");
+    add_image(self, ans);
     return ans;
 }
 
@@ -1212,11 +1232,11 @@ upload_to_gpu(GraphicsManager *self, Image *img, const bool is_opaque, const boo
         set_layers_dirty(self);
     }
     if (img->indexed_px_sz) send_indexed_image_to_gpu(&img->texture->id, data, img->width, img->height, img->indexed_px_sz, is_4byte_aligned);
-    else send_image_to_gpu(&img->texture->id, data, img->width, img->height, is_opaque, is_4byte_aligned, true, REPEAT_CLAMP);
+    else send_image_to_gpu(&img->texture->id, data, img->width, img->height, is_opaque, is_4byte_aligned, true, REPEAT_CLAMP_TO_EDGE);
 }
 
 static Image *
-handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty, uint32_t iid, bool is_query) {
+handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty, uint32_t iid, bool is_query, id_type keep_image) {
     bool existing, init_img = true;
     Image *img = NULL;
     unsigned char tt = g->transmission_type ? g->transmission_type : 'd';
@@ -1226,7 +1246,7 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
         self->currently_loading.loading_for = (const ImageAndFrame){0};
         if (g->data_width > MAX_IMAGE_DIMENSION || g->data_height > MAX_IMAGE_DIMENSION)
             ABRT("EINVAL", "Image too large, width or height greater than %u", MAX_IMAGE_DIMENSION);
-        remove_images(self, add_trim_predicate, 0);
+        remove_images(self, add_trim_predicate, keep_image);
         img = find_or_create_image(self, iid, &existing);
         // the data transmitted now, which replaces that of an existing image, see grman_copy_images_for_pager()
         static uint64_t data_id_counter = 0;
@@ -1247,10 +1267,9 @@ handle_add_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_
             *is_dirty = true;
             set_layers_dirty(self);
         } else {
-            img->client_id = iid;
             img->client_number = g->image_number;
             if (!img->client_id && img->client_number) {
-                img->client_id = get_free_client_id(self);
+                set_client_id(self, img, get_free_client_id(self));
                 iid = img->client_id;
             }
         }
@@ -1369,6 +1388,7 @@ supported_keys_for_query(const GraphicsCommand *g) {
             ECHO_UINT('r', num_lines);
             ECHO_ONE('C', cursor_movement);
             ECHO_ONE('U', unicode_placement);
+            if (g->sampling_mode <= SAMPLING_NEAREST) ECHO_UINT('k', sampling_mode);
             ECHO_INT('z', z_index);
             ECHO_UINT('P', parent_id);
             ECHO_UINT('Q', parent_placement_id);
@@ -1454,6 +1474,30 @@ update_src_rect(ImageRef *ref, Image *img) {
     ref->src_rect.right = (float)(ref->src_x + ref->src_width) / (float)img->width;
     ref->src_rect.top = (float)ref->src_y / (float)img->height;
     ref->src_rect.bottom = (float)(ref->src_y + ref->src_height) / (float)img->height;
+}
+
+// The images of Unicode placeholders can extend past the right and bottom edges
+// of the image, do not draw those parts, as sampling there repeats the edge pixels
+static void
+clip_to_image(ImageRenderData *rd) {
+    if (rd->src_rect.right > 1.f) {
+        rd->dest_rect.right =
+            rd->dest_rect.left + (rd->dest_rect.right - rd->dest_rect.left) * (1.f - rd->src_rect.left) / (rd->src_rect.right - rd->src_rect.left);
+        rd->src_rect.right = 1.f;
+    }
+    if (rd->src_rect.bottom > 1.f) {
+        rd->dest_rect.bottom =
+            rd->dest_rect.top + (rd->dest_rect.bottom - rd->dest_rect.top) * (1.f - rd->src_rect.top) / (rd->src_rect.bottom - rd->src_rect.top);
+        rd->src_rect.bottom = 1.f;
+    }
+}
+
+static void
+update_sample_rect(ImageRef *ref, const Image *img) {
+    ref->sample_rect.left = (ref->src_x + 0.5f) / (float)img->width;
+    ref->sample_rect.right = (ref->src_x + ref->src_width - 0.5f) / (float)img->width;
+    ref->sample_rect.top = (ref->src_y + 0.5f) / (float)img->height;
+    ref->sample_rect.bottom = (ref->src_y + ref->src_height - 0.5f) / (float)img->height;
 }
 
 static void
@@ -1671,6 +1715,12 @@ grman_put_cell_image(
     set_layers_dirty(self);
 
     update_src_rect(real_ref, img);
+    // The cells of an image are sampled as its virtual placement is. Each shows
+    // a part of the whole image, so the whole image is what they can sample,
+    // clamping to their parts would leave seams between them.
+    real_ref->sampling_mode = virt_img_ref->sampling_mode;
+    real_ref->sample_rect =
+        (ImageRect){.left = 0.5f / img->width, .top = 0.5f / img->height, .right = 1.f - 0.5f / img->width, .bottom = 1.f - 0.5f / img->height};
     update_dest_rect(real_ref, ref.num_cols, ref.num_rows, cell);
 }
 
@@ -1793,6 +1843,8 @@ handle_put_command(GraphicsManager *self, const GraphicsCommand *g, Cursor *c, b
     ref->num_rows = g->num_lines;
     if (img->client_id) ref->client_id = g->placement_id;
     update_src_rect(ref, img);
+    ref->sampling_mode = g->sampling_mode <= SAMPLING_NEAREST ? g->sampling_mode : SAMPLING_LINEAR;
+    update_sample_rect(ref, img);
     update_dest_rect(ref, g->num_cells, g->num_lines, cell);
     ref->parent.img = parent_id;
     ref->parent.ref = parent_placement_id;
@@ -1898,6 +1950,9 @@ cmp_pager_placements(const void *a_, const void *b_) {
     return a->ref_id < b->ref_id ? -1 : (a->ref_id > b->ref_id ? 1 : 0);
 }
 
+// The k key of the put command that creates a placement with the SamplingMode
+static const char *const sampling_keys[] = {"", ",k=1", ",k=2"};
+
 // The placements of the images of self as the escape codes with which the
 // scrollback pager places them in the images copied by
 // grman_copy_images_for_pager(), sorted by row and column, then in draw order. With
@@ -1949,7 +2004,7 @@ grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t f
             snprintf(
                 p->cmd,
                 sizeof(p->cmd),
-                "\x1b_Ga=p,q=2,C=1,%si=%u,p=%u,x=%u,y=%u,w=%u,h=%u,c=%u,r=%u,X=%u,Y=%u,z=%d\x1b\\",
+                "\x1b_Ga=p,q=2,C=1,%si=%u,p=%u,x=%u,y=%u,w=%u,h=%u,c=%u,r=%u,X=%u,Y=%u,z=%d%s\x1b\\",
                 virtual_placements ? "U=1," : "",
                 client_id,
                 ref->client_id,
@@ -1961,7 +2016,8 @@ grman_pager_placements(GraphicsManager *self, bool virtual_placements, int32_t f
                 ref->num_rows,
                 ref->cell_x_offset,
                 ref->cell_y_offset,
-                ref->z_index);
+                ref->z_index,
+                sampling_keys[ref->sampling_mode]);
         }
     }
     if (count > 1) qsort(*ans, count, sizeof(**ans), cmp_pager_placements);
@@ -2109,6 +2165,11 @@ grman_update_layers(
                 refitr = vt_next(refitr);
                 continue;
             } // not visible
+            // The source rectangle can be entirely outside the image
+            if (ref->src_width <= 0 || ref->src_height <= 0 || ref->src_rect.left >= 1.f || ref->src_rect.top >= 1.f) {
+                refitr = vt_next(refitr);
+                continue;
+            }
 
             if (ref->z_index < ((int32_t)INT32_MIN / 2)) self->num_of_below_refs++;
             else if (ref->z_index < 0) self->num_of_negative_refs++;
@@ -2118,6 +2179,8 @@ grman_update_layers(
             zero_at_ptr(rd);
             rd->dest_rect = r;
             rd->src_rect = ref->src_rect;
+            rd->sampling_mode = ref->sampling_mode;
+            rd->sample_rect = ref->sampling_mode ? ref->sample_rect : (ImageRect){.right = 1.f, .bottom = 1.f};
             self->render_data.count++;
             rd->z_index = ref->z_index;
             rd->image_id = img->internal_id;
@@ -2131,8 +2194,10 @@ grman_update_layers(
                 // The rect is in normalized device co-ordinates, so allow for rounding errors
                 const float width_px = (r.right - r.left) / screen_width * screen_width_px;
                 const float height_px = (r.bottom - r.top) / screen_height * screen_height_px;
-                rd->is_unscaled = fabsf(width_px - ref->src_width) < 0.01f && fabsf(height_px - ref->src_height) < 0.01f;
+                rd->is_unscaled =
+                    ref->sampling_mode == SAMPLING_NEAREST || (fabsf(width_px - ref->src_width) < 0.01f && fabsf(height_px - ref->src_height) < 0.01f);
             }
+            clip_to_image(rd);
             img->is_drawn = true;
             refitr = vt_next(refitr);
         }
@@ -3565,6 +3630,29 @@ grman_finish_read_reply(GraphicsManager *self, const GraphicsCommand *g, bool wr
 
 // }}}
 
+// A query that arrives between the chunks of a transmission. It is loaded
+// separately, so that it is not taken for the next chunk and does not disturb
+// what has been loaded so far.
+static const char *
+handle_query_during_load(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, bool *is_dirty, uint32_t q_iid) {
+    const GraphicsCommand response = {.id = q_iid, .quiet = g->quiet};
+    if (g->more) {
+        // its chunks could not be told apart from those of the transmission
+        set_command_failed_response("EINVAL", "Cannot send a chunked query during another chunked transmission");
+        return finish_command_response(&response, false);
+    }
+    const LoadData load = self->currently_loading;
+    self->currently_loading = (const LoadData){0};
+    // the image being loaded has no data yet, it must not be removed
+    const id_type loading_image = load.loading_for.image_id;
+    Image *image = handle_add_command(self, g, payload, is_dirty, 0, true, loading_image);
+    const char *ret = finish_command_response(&response, image != NULL);
+    free_load_data(&self->currently_loading);
+    self->currently_loading = load;
+    remove_images(self, add_trim_predicate, loading_image);
+    return ret;
+}
+
 const char *
 grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint8_t *payload, Cursor *c, bool *is_dirty, CellPixelSize cell) {
     const char *ret = NULL;
@@ -3603,7 +3691,11 @@ grman_handle_command(GraphicsManager *self, const GraphicsCommand *g, const uint
                 ret = finish_command_response_with_keys(&(const GraphicsCommand){.id = q_iid, .quiet = g->quiet}, true, supported_keys_for_query(g));
                 break;
             }
-            Image *image = handle_add_command(self, g, payload, is_dirty, iid, is_query);
+            if (is_query && self->currently_loading.loading_for.image_id && self->currently_loading.start_command.action != 'q') {
+                ret = handle_query_during_load(self, g, payload, is_dirty, q_iid);
+                break;
+            }
+            Image *image = handle_add_command(self, g, payload, is_dirty, iid, is_query, 0);
             if (!self->currently_loading.loading_for.image_id) free_load_data(&self->currently_loading);
             GraphicsCommand *lg = &self->currently_loading.start_command;
             if (g->quiet) lg->quiet = g->quiet;
@@ -3766,6 +3858,20 @@ image_as_dict(GraphicsManager *self, Image *img) {
 #define PA(fmt, ...) \
     if (!PyArg_ParseTuple(args, fmt, __VA_ARGS__)) return NULL;
 
+// For tests: whether images_by_client_id has exactly the images that have a client id
+W(client_id_index_is_valid) {
+    (void)args;
+    size_t num = 0;
+    iter_images(self) {
+        const Image *img = i.data->val;
+        if (!img->client_id) continue;
+        num++;
+        if (img_by_client_id(self, img->client_id) != img) Py_RETURN_FALSE;
+    }
+    if (num != vt_size(&self->images_by_client_id)) Py_RETURN_FALSE;
+    Py_RETURN_TRUE;
+}
+
 W(image_for_client_id) {
     unsigned long id = PyLong_AsUnsignedLong(args);
     Image *img = id ? img_by_client_id(self, id) : NULL;
@@ -3848,11 +3954,15 @@ grman_render_data_as_python(GraphicsManager *self) {
             ans,
             i,
             Py_BuildValue(
-                "{sN sN sI si sK sK sI sO sI}",
+                "{sN sN sN sI sI si sK sK sI sO sI}",
                 "src_rect",
                 R(src_rect),
                 "dest_rect",
                 R(dest_rect),
+                "sample_rect",
+                R(sample_rect),
+                "sampling_mode",
+                (unsigned int)r->sampling_mode,
                 "group_count",
                 r->group_count,
                 "z_index",
@@ -3884,7 +3994,11 @@ W(update_layers) {
 #define M(x, va) {#x, (PyCFunction)py##x, va, ""}
 
 static PyMethodDef methods[] = {
-    M(image_for_client_id, METH_O), M(image_for_client_number, METH_O), M(update_layers, METH_VARARGS), {NULL} /* Sentinel */
+    M(client_id_index_is_valid, METH_NOARGS),
+    M(image_for_client_id, METH_O),
+    M(image_for_client_number, METH_O),
+    M(update_layers, METH_VARARGS),
+    {NULL} /* Sentinel */
 };
 
 static PyObject *

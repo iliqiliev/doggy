@@ -626,6 +626,7 @@ def gen_go_code(defn: Definition) -> str:
     lines = [
         'import "fmt"',
         'import "strconv"',
+        'import "strings"',
         'import "github.com/kovidgoyal/kitty/tools/config"',
         'import "github.com/kovidgoyal/kitty/tools/utils/style"',
     ]
@@ -635,6 +636,7 @@ def gen_go_code(defn: Definition) -> str:
         'var _ = fmt.Println',
         'var _ = config.StringToBool',
         'var _ = strconv.Atoi',
+        'var _ = strings.ToLower',
         'var _ = style.ParseColor',
     ]
     a = lines.append
@@ -728,6 +730,8 @@ def gen_go_code(defn: Definition) -> str:
             aname = serialize_as_go_string(aname)
             aargs = serialize_as_go_string(aargs)
             fb = f', AllowFallback: "{serialize_as_go_string(allow_fallback)}"'
+            if options.mode:
+                fb += f', Mode: "{serialize_as_go_string(options.mode)}"'
             a(f'{{Name: "{aname}", Args: "{aargs}"{fb}, Normalized_keys: []string{{')
             ns = normalize_shortcuts(key_spec)
             a(', '.join(f'"{serialize_as_go_string(x)}"' for x in ns) + ',')
@@ -760,11 +764,11 @@ def gen_go_code(defn: Definition) -> str:
             a(f'case {oname}_{cval(c)}: return "{c}"')
         a('}}')
         a(f'func {go_parsers[oname].split("(")[0]}(val string) (ans {go_types[oname]}, err error) {{')
-        a('switch val {')
+        a('switch strings.ToLower(val) {')
         for c in choice_vals:
             a(f'case "{c}": return {oname}_{cval(c)}, nil')
         vals = ', '.join(choice_vals)
-        a(f'default: return ans, fmt.Errorf("%#v is not a valid value for %s. Valid values are: %s", val, "{c}", "{vals}")')
+        a(f'default: return ans, fmt.Errorf("%#v is not a valid value for %s. Valid values are: %s", val, "{oname.lower()}", "{vals}")')
         a('}}')
 
     if keyboard_shortcuts and defn.has_shortcut_titles:
@@ -813,6 +817,12 @@ def gen_go_code(defn: Definition) -> str:
             a('case "map":')
             a('tempsc, err := config.ParseMap(val)')
             a('if err != nil { return fmt.Errorf("Failed to parse map = %#v with error: %w", val, err) }')
+            # only the modes that have default shortcuts exist
+            modes = {parse_options_for_map(sc.parseable_text)[0].mode for sc in keyboard_shortcuts} | {''}
+            a('switch tempsc.Mode {')
+            a('case ' + ', '.join(f'"{serialize_as_go_string(m)}"' for m in sorted(modes)) + ':')
+            a('default: return fmt.Errorf("Failed to parse map = %#v with error: unknown mode: %#v", val, tempsc.Mode)')
+            a('}')
             a('c.KeyboardShortcuts = append(c.KeyboardShortcuts, tempsc)')
         if mouse_shortcuts:
             a('case "mouse_map":')

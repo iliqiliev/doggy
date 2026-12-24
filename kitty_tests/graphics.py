@@ -757,7 +757,10 @@ class TestGraphics(BaseTest):
             with open(victim, 'wb') as vf:
                 vf.write(random_data)
             for shm_dir in ('/dev/shm', '/var/run/shm', '/var/shm', '/tmp'):
-                name = os.path.relpath(victim, shm_dir)
+                try:
+                    name = os.path.relpath(victim, shm_dir)
+                except ValueError:  # On another drive, on Windows
+                    continue
                 self.ae(pl(name, s=1024, v=8, t='s'), generic_error, name)
                 self.assertTrue(os.path.exists(victim), f'{victim} was removed via {name}')
 

@@ -14,16 +14,22 @@ from contextlib import contextmanager
 from functools import lru_cache, partial
 
 from kitty.bash import decode_ansi_c_quoted_string, parse_bash_env
-from kitty.constants import is_macos, kitten_exe, kitty_base_dir, shell_integration_dir, terminfo_dir
+from kitty.constants import is_macos, is_windows, kitten_exe, kitty_base_dir, shell_integration_dir, terminfo_dir
 from kitty.fast_data_types import CURSOR_BEAM, CURSOR_BLOCK, CURSOR_UNDERLINE
 from kitty.shell_integration import bash_sys_startup_files_from_binary_data, serialize_env, setup_bash_env, setup_fish_env, setup_zsh_env
 
 from .base import BaseTest
 
 
+def which_shell(name: str) -> str | None:
+    # The tests run POSIX shells with POSIX paths and terminals, which the
+    # shells of Git for Windows and MSYS2 do not use
+    return None if is_windows else shutil.which(name)
+
+
 @lru_cache
 def bash_ok():
-    v = shutil.which('bash')
+    v = which_shell('bash')
     if not v:
         return False
     o = subprocess.check_output([v, '-c', 'echo "${BASH_VERSINFO[0]}\n${BASH_VERSINFO[4]}"']).decode('utf-8').splitlines()
@@ -161,7 +167,7 @@ class ShellIntegration(BaseTest):
                         continue
                     raise
 
-    @unittest.skipUnless(shutil.which('zsh'), 'zsh not installed')
+    @unittest.skipUnless(which_shell('zsh'), 'zsh not installed')
     def test_zsh_sudo_parser(self):
         if self.with_kitten:
             return
@@ -254,7 +260,7 @@ class ShellIntegration(BaseTest):
         with self.assertRaises(ValueError):
             serialize_env('cmd.exe', {'A': 'b'})
 
-    @unittest.skipUnless(shutil.which('bash'), 'bash not installed')
+    @unittest.skipUnless(which_shell('bash'), 'bash not installed')
     def test_bash_sudo_parser(self):
         if self.with_kitten:
             return
@@ -381,7 +387,7 @@ class ShellIntegration(BaseTest):
             # the integration replaces a literal newline with \n which bash renders as \r\n
             self.assertEqual(stripped.replace('\r\n', '\n'), original.replace('\r\n', '\n'), repr(ps1))
 
-    @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
+    @unittest.skipUnless(which_shell('fish'), 'fish not installed')
     def test_fish_sudo_parser(self):
         if self.with_kitten:
             return
@@ -412,7 +418,7 @@ class ShellIntegration(BaseTest):
                 f.write('#!/bin/sh\necho "$*"\n')
             os.chmod(os.path.join(bin_dir, 'run0'), 0o755)
             for shell, path, opening, closing, set_path, user_func in shells:
-                exe = shutil.which(shell)
+                exe = which_shell(shell)
                 if not exe:
                     continue
                 with self.subTest(shell=shell), open(os.path.join(shell_integration_dir, *path)) as f:
@@ -460,7 +466,7 @@ class ShellIntegration(BaseTest):
             cmd, expected, desc = test_cases[i]
             self.assertEqual(expected, line, str(cmd))
 
-    @unittest.skipUnless(shutil.which('zsh'), 'zsh not installed')
+    @unittest.skipUnless(which_shell('zsh'), 'zsh not installed')
     def test_zsh_integration(self):
         ps1, rps1 = 'left>', '<right'
         with self.run_shell(
@@ -554,7 +560,7 @@ RPS1="{rps1}"
             pty.wait_till(lambda: '\nok2\n' in pty.screen_contents())
             self.assertNotIn('FUNCNEST', pty.screen_contents())
 
-    @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
+    @unittest.skipUnless(which_shell('fish'), 'fish not installed')
     def test_fish_integration(self):
         fish_prompt, right_prompt = 'left>', '<right'
         completions_dir = os.path.join(kitty_base_dir, 'shell-integration', 'fish', 'vendor_completions.d')

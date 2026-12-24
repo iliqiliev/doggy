@@ -621,7 +621,9 @@ class TestSessions(BaseTest):
             for w in tab.windows:
                 assert isinstance(w.launch_spec, LaunchSpec)
                 cwds.append(w.launch_spec.opts.cwd)
-            self.ae(cwds, [tab.cwd, str(base / 'winexpanded'), os.path.expanduser('~'), 'current', native_path('/abs$KITTY_SESSION_TEST')])
+            # A rooted path is on the drive of the session file, on Windows
+            absolute = os.path.abspath(native_path('/abs$KITTY_SESSION_TEST', str(base)))
+            self.ae(cwds, [tab.cwd, str(base / 'winexpanded'), os.path.expanduser('~'), 'current', absolute])
             # Other callers still get their cwd expanded by Child
             self.ae(Child(['/bin/true'], str(base / '$KITTY_SESSION_TEST')).cwd, str(base / 'expanded'))
             self.ae(Child(['/bin/true'], str(base / '$KITTY_SESSION_TEST'), expand_cwd=False).cwd, str(base / '$KITTY_SESSION_TEST'))

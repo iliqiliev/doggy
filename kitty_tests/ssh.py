@@ -84,6 +84,8 @@ print(' '.join(map(str, buf)))"""),
     @property
     @lru_cache
     def all_possible_sh(self):
+        if is_windows:  # The remote host is emulated with POSIX shells and paths, which Windows does not have
+            return ()
         python = 'python3' if shutil.which('python3') else 'python'
         return tuple(filter(shutil.which, ('dash', 'zsh', 'bash', 'posh', 'sh', python)))
 
@@ -391,6 +393,7 @@ env COLORTERM
                     pty = self.check_bootstrap(sh, tdir, test_script=f'{m}; echo "$login_shell"; exit 0', SHELL_INTEGRATION_VALUE='')
                     self.assertIn(expected_login_shell, pty.screen_contents())
 
+    @unittest.skipIf(is_windows, 'The remote host is emulated with POSIX shells and paths, which Windows does not have')
     def test_ssh_login_shell_fallback_quoting(self):
         bootstrap_utils = os.path.join(kitty_base_dir, 'shell-integration', 'ssh', 'bootstrap-utils.sh')
         python = shutil.which('python3') or shutil.which('python2') or shutil.which('python')

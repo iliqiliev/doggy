@@ -1,6 +1,6 @@
 name: Windows
 # Cross compiles kitty for Windows with MinGW-w64, as described in windows/Makefile and
-# windows/bundle.py, tests that it starts on Windows and publishes the zip of it. Pushes to
+# windows/bundle.py, runs the tests of kitty on Windows with it and publishes the zip of it. Pushes to
 # the windows branch replace the assets of the windows-latest pre-release. Tags
 # windows-v<version of kitty>-<N> make the releases of doggy, the Nth based on that
 # version of kitty, which the Scoop manifest in iliqiliev/iliya-bucket installs.
@@ -102,6 +102,17 @@ jobs:
               compression-level: 0
               if-no-files-found: error
 
+          - name: Collect the generated Go code, for the Go tests on Windows
+            run: git ls-files -z --others --ignored --exclude-standard -- '*_generated.go' '*_generated.bin' ':!build' | tar --null -T - -cf go-generated.tar
+
+          - name: Upload the generated Go code
+            uses: actions/upload-artifact@v7.0.2
+            with:
+              name: go-generated
+              path: go-generated.tar
+              retention-days: 3
+              if-no-files-found: error
+
     test:
         name: Test on Windows
         needs: build
@@ -110,6 +121,7 @@ jobs:
           - name: Download the zip
             uses: actions/download-artifact@v8.0.2
             with:
+              pattern: doggy-*
               path: dist
               merge-multiple: true
 
@@ -133,10 +145,7 @@ jobs:
             uses: actions/checkout@v7.0.1
             with:
               path: src
-              sparse-checkout: |
-                kitty_tests
-                windows/run-tests.py
-              sparse-checkout-cone-mode: false
+              persist-credentials: false
 
           - name: Install the fonts the tests use
             shell: pwsh
@@ -161,6 +170,36 @@ jobs:
                 & ..\kitty\bin\kitty.com +launch windows\run-tests.py
                 if ($LASTEXITCODE) { throw "The tests failed" }
 
+          - name: Install Go
+            if: ${{ !cancelled() }}
+            uses: actions/setup-go@v7.1.0
+            with:
+              go-version-file: src/go.mod
+              cache-dependency-path: src/go.sum
+
+          - name: Download the generated Go code
+            if: ${{ !cancelled() }}
+            uses: actions/download-artifact@v8.0.2
+            with:
+              name: go-generated
+              path: go-generated
+
+          - name: Run the Go tests
+            if: ${{ !cancelled() }}
+            shell: pwsh
+            env:
+              GOEXPERIMENT: simd
+            run: |
+                Set-Location src
+                & "$env:SystemRoot\System32\tar.exe" -xf ..\go-generated\go-generated.tar
+                if ($LASTEXITCODE) { throw "Extracting the generated Go code failed" }
+                # As kitty_tests/main.py runs them
+                $env:KITTY_PATH_TO_KITTY_EXE = (Resolve-Path ..\kitty\bin\kitty.exe).Path
+                $env:XDG_CONFIG_HOME = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'go-tests\conf')).FullName
+                $env:XDG_CACHE_HOME = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'go-tests\cache')).FullName
+                go test --tags testing ./...
+                if ($LASTEXITCODE) { throw "The Go tests failed" }
+
     publish:
         name: Publish
         needs: [build, test]
@@ -175,6 +214,7 @@ jobs:
           - name: Download the zip
             uses: actions/download-artifact@v8.0.2
             with:
+              pattern: doggy-*
               path: dist
               merge-multiple: true
 

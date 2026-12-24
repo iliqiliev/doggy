@@ -141,6 +141,10 @@ jobs:
                 & .\kitty\bin\kitty.com +runpy "from kitty.config import load_config; from kitty.fast_data_types import wcswidth; print(load_config().font_size, wcswidth('kitty'))"
                 if ($LASTEXITCODE) { throw "kitty +runpy failed with $LASTEXITCODE" }
 
+          - name: Keep the line endings of the source
+            # For go-shm.patch and the data of the tests
+            run: git config --global core.autocrlf false
+
           - name: Check out the tests
             uses: actions/checkout@v7.0.1
             with:
@@ -193,11 +197,14 @@ jobs:
                 Set-Location src
                 & "$env:SystemRoot\System32\tar.exe" -xf ..\go-generated\go-generated.tar
                 if ($LASTEXITCODE) { throw "Extracting the generated Go code failed" }
+                # With go-shm patched for Windows, as kitten is built
+                python windows\build-kitten.py --modfile-only
+                if ($LASTEXITCODE) { throw "Writing the modfile failed" }
                 # As kitty_tests/main.py runs them
                 $env:KITTY_PATH_TO_KITTY_EXE = (Resolve-Path ..\kitty\bin\kitty.exe).Path
                 $env:XDG_CONFIG_HOME = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'go-tests\conf')).FullName
                 $env:XDG_CACHE_HOME = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'go-tests\cache')).FullName
-                go test --tags testing ./...
+                go test -modfile=build\windows\kitten.mod --tags testing ./...
                 if ($LASTEXITCODE) { throw "The Go tests failed" }
 
     publish:

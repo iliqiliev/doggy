@@ -7,7 +7,9 @@
 # go-shm, the shared memory module kitten uses, has no Windows support yet, so
 # the module is copied into build/windows/go-shm with go-shm.patch applied,
 # which adds it, and kitten is built with a copy of go.mod that replaces the
-# module with the patched copy, leaving go.mod as it is.
+# module with the patched copy, leaving go.mod as it is. With the argument
+# --modfile-only, only makes that copy of go.mod, build/windows/kitten.mod, for
+# example, to run the Go tests on Windows with go test -modfile.
 
 import glob
 import os
@@ -70,8 +72,7 @@ def patched_go_shm() -> str:
     return dest
 
 
-def main() -> None:
-    normalize_generated_files()
+def write_modfile() -> tuple[str, str]:
     go_shm = patched_go_shm()
     with open(os.path.join(src, 'go.mod')) as f:
         gomod = f.read()
@@ -82,6 +83,15 @@ def main() -> None:
     with open(modfile, 'w') as f:
         f.write(gomod + f'\nreplace {GO_SHM} => {go_shm}\n')
     shutil.copy2(os.path.join(src, 'go.sum'), os.path.join(base, 'kitten.sum'))
+    return modpath, modfile
+
+
+def main() -> None:
+    if sys.argv[1:] == ['--modfile-only']:
+        print(f'Wrote {write_modfile()[1]}')
+        return
+    normalize_generated_files()
+    modpath, modfile = write_modfile()
     vcs_rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=src, text=True).strip()
     ldflags = f'-s -w -X {modpath}.VCSRevision={vcs_rev} -X {modpath}.IsFrozenBuild=true'
     env = dict(os.environ, GOOS='windows', GOARCH='amd64', CGO_ENABLED='0')

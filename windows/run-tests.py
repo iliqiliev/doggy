@@ -19,7 +19,8 @@ src = os.path.dirname(here)
 
 
 def run_module(name: str) -> int:
-    sys.path.insert(0, src)
+    # After the code of the bundle, so that kitty is not imported from the source tree
+    sys.path.append(src)
     from kitty_tests.main import env_for_python_tests
 
     suite = unittest.defaultTestLoader.loadTestsFromName(f'kitty_tests.{name}')

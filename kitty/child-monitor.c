@@ -1553,6 +1553,10 @@ render_os_window(OSWindow *w, monotonic_t now, bool scan_for_animated_images, bo
     // resizing text must cover.
     if (w->live_resize.in_progress && w->live_resize.width > 0 && w->live_resize.height > 0) set_gpu_viewport(w->live_resize.width, w->live_resize.height);
     else set_gpu_viewport(w->viewport_width, w->viewport_height);
+    // With software rendering, the first render, which compiles the shaders,
+    // and ones at new sizes can take far longer than others, so they must not
+    // delay the next render, see is_render_deferred_by_frame_pacing()
+    const bool is_one_off_render = !w->last_rendered_at || w->viewport_size_dirty;
     if (w->viewport_size_dirty) {
         w->viewport_size_dirty = false;
         needs_render = true;
@@ -1583,7 +1587,7 @@ render_os_window(OSWindow *w, monotonic_t now, bool scan_for_animated_images, bo
         const monotonic_t render_started_at = monotonic();
         render_prepared_os_window(w, active_window_id, active_window_bg, num_visible_windows, all_windows_have_same_bg, now);
         if (!(w = os_window_deref(ref))) return true;
-        w->last_render_duration = monotonic() - render_started_at;
+        w->last_render_duration = is_one_off_render ? 0 : monotonic() - render_started_at;
     }
     if (w->is_focused) change_menubar_title(w->window_title);
     return needs_render;

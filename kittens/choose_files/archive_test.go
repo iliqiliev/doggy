@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,13 @@ func run_archive_preview_worker(t *testing.T, p *archive_preview, base *MessageP
 	done := make(chan any, 1)
 	go func() {
 		defer func() { done <- recover() }()
+		if runtime.GOOS == "windows" {
+			// The panic of TestArchivePreviewWorkerPanic is an access violation, which
+			// Windows dispatches on the stack of the goroutine: on some versions,
+			// such as that of the GitHub runners, it does not fit in the stack a
+			// goroutine starts with, and the program dies
+			grow_stack_for_test(64)
+		}
 		p.render(output, base)
 	}()
 	select {
@@ -139,4 +147,16 @@ func TestArchivePreviewLimitsEntries(t *testing.T) {
 	if !slices.Contains(result.trailers, "0.txt") || slices.Contains(result.trailers, names[max_archive_entries]) {
 		t.Fatalf("archive preview has the wrong entries: %#v", result.trailers)
 	}
+}
+
+// Uses about n KB of stack, so that the stack of the goroutine grows to that
+//
+//go:noinline
+func grow_stack_for_test(n int) byte {
+	var buf [1024]byte
+	buf[n%len(buf)] = byte(n)
+	if n > 0 {
+		return grow_stack_for_test(n-1) + buf[n%len(buf)]
+	}
+	return buf[0]
 }

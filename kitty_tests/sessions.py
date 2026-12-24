@@ -303,7 +303,8 @@ class TestSessions(BaseTest):
         boss.serialize_state_as_session.side_effect = lambda *a: iter(('launch',))
         with TemporaryDirectory() as tmp:
             home, base = Path(tmp, 'home'), Path(tmp, 'base')
-            with patch.dict(os.environ, HOME=str(home)):
+            # USERPROFILE is the home of expanduser() on Windows
+            with patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home)):
                 for path, expected in {
                     'a.kitty-session': base / 'a.kitty-session',
                     '~/b.kitty-session': home / 'b.kitty-session',
@@ -319,7 +320,7 @@ class TestSessions(BaseTest):
         window = SimpleNamespace(effective_session_name='work')
         boss = Mock(all_windows=(window,))
         boss.close_windows_with_confirmation_msg.return_value = '', 0
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp), patch('kitty.session.config_dir', os.path.join(tmp, 'config')):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, USERPROFILE=tmp), patch('kitty.session.config_dir', os.path.join(tmp, 'config')):
             for session_path, spec in (
                 (os.path.join(tmp, 'work.kitty-session'), os.path.join(tmp, 'work.kitty-session')),
                 (os.path.join(tmp, 'work.kitty-session'), '~/work.kitty-session'),

@@ -150,19 +150,28 @@ jobs:
             run: |
                 if [[ "$GITHUB_REF" == refs/tags/* ]]; then
                     tag="${GITHUB_REF#refs/tags/}" title="doggy ${GITHUB_REF#refs/tags/windows-v}" flags=()
-                    notes="Built from ${GITHUB_SHA}. Unzip and run kitty\\bin\\kitty.exe, or install it with Scoop:"$'\n\n'"    scoop bucket add iliya https://github.com/iliqiliev/iliya-bucket"$'\n'"    scoop install iliya/doggy"
+                    # The patch notes are the message of the annotated tag, after its first line
+                    obj=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
+                    if [ -n "$obj" ]; then
+                        gh api "repos/$GH_REPO/git/tags/$obj" --jq .message | tail -n +2 | sed '/./,$!d' > notes.md
+                    fi
+                    [ -s notes.md ] && printf '\n' >> notes.md
+                    printf 'Unzip and run `kitty\\bin\\kitty.exe`, or install it with Scoop:\n\n```\nscoop bucket add iliya https://github.com/iliqiliev/iliya-bucket\nscoop install iliya/doggy\n```\n' >> notes.md
                 else
                     tag=windows-latest title="doggy, kitty for Windows (latest build of the windows branch)" flags=(--prerelease)
-                    notes="Built from ${GITHUB_SHA} of the ${GITHUB_REF_NAME} branch. Unzip and run kitty\\bin\\kitty.exe."
+                    printf 'Built from %s of the %s branch. Unzip and run `kitty\\bin\\kitty.exe`.\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" > notes.md
                 fi
                 if gh release view "$tag" > /dev/null 2>&1; then
-                    # Move the tag to this commit and replace the old zips
+                    # Replace the old zips and, for windows-latest, move the tag to this commit,
+                    # the tags of releases are where they were pushed
                     while read -r asset; do
                         [ -n "$asset" ] && gh release delete-asset "$tag" "$asset" --yes
                     done < <(gh release view "$tag" --json assets --jq '.assets[].name')
-                    gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null || true
-                    gh release edit "$tag" --title "$title" --notes "$notes" "${flags[@]}"
+                    if [ "$tag" = windows-latest ]; then
+                        gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null || true
+                    fi
+                    gh release edit "$tag" --title "$title" --notes-file notes.md "${flags[@]}"
                 else
-                    gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes "$notes" "${flags[@]}"
+                    gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md "${flags[@]}"
                 fi
                 gh release upload "$tag" dist/*.zip --clobber

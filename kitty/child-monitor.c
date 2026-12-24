@@ -260,7 +260,11 @@ is_render_deferred_by_frame_pacing(OSWindow *w, monotonic_t now) {
     if (w->keep_rendering_till_swap) return false;
     const bool is_thumbnail = w->id == global_state.thumbnail_callback.os_window;
     if (!is_thumbnail) {
-        const monotonic_t min_interval = min_render_interval();
+        monotonic_t min_interval = min_render_interval();
+        // Rendering in software can take so long that the input, which is parsed
+        // in the same thread, is starved and programs wait for the terminal, so
+        // spend at most half the time rendering
+        if (global_state.software_rendering) min_interval = MAX(min_interval, 2 * w->last_render_duration);
         if (min_interval > 0 && w->last_rendered_at) {
             const monotonic_t since_last_render = now - w->last_rendered_at;
             if (since_last_render < min_interval) {
@@ -1576,8 +1580,10 @@ render_os_window(OSWindow *w, monotonic_t now, bool scan_for_animated_images, bo
         } else set_maximum_wait(expires_at - now);
     }
     if (needs_render) {
+        const monotonic_t render_started_at = monotonic();
         render_prepared_os_window(w, active_window_id, active_window_bg, num_visible_windows, all_windows_have_same_bg, now);
         if (!(w = os_window_deref(ref))) return true;
+        w->last_render_duration = monotonic() - render_started_at;
     }
     if (w->is_focused) change_menubar_title(w->window_title);
     return needs_render;

@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -115,7 +116,7 @@ func (p GitPattern) Match(path string, ftype fs.FileMode) bool {
 
 func anchored_single_match(path string, pattern string) bool {
 	name, _, _ := strings.Cut(path, "/")
-	matches, err := filepath.Match(pattern, name)
+	matches, err := slashpath.Match(pattern, name)
 	return err == nil && matches
 }
 
@@ -123,7 +124,7 @@ func unanchored_single_match(path string, pattern string) bool {
 	for path != "" {
 		var name string
 		name, path, _ = strings.Cut(path, "/")
-		matches, err := filepath.Match(pattern, name)
+		matches, err := slashpath.Match(pattern, name)
 		if err != nil {
 			return false
 		}
@@ -137,7 +138,7 @@ func unanchored_single_match(path string, pattern string) bool {
 // A negated pattern re-includes only what it names, not everything inside a
 // directory that it names, callers check the parent directories themselves
 func basename_match(path string, pattern string) bool {
-	matches, err := filepath.Match(pattern, path[strings.LastIndexByte(path, '/')+1:])
+	matches, err := slashpath.Match(pattern, path[strings.LastIndexByte(path, '/')+1:])
 	return err == nil && matches
 }
 
@@ -145,7 +146,7 @@ func anchored_simple_match(path string, parts []string) bool {
 	for ; path != "" && len(parts) > 0; parts = parts[1:] {
 		var name string
 		name, path, _ = strings.Cut(path, "/")
-		if matches, err := filepath.Match(parts[0], name); err != nil || !matches {
+		if matches, err := slashpath.Match(parts[0], name); err != nil || !matches {
 			return false
 		}
 	}
@@ -159,7 +160,7 @@ func anchored_full_match(path string, parts []string) bool {
 		}
 		var name string
 		name, path, _ = strings.Cut(path, "/")
-		if matches, err := filepath.Match(parts[0], name); err != nil || !matches {
+		if matches, err := slashpath.Match(parts[0], name); err != nil || !matches {
 			return false
 		}
 	}
@@ -183,8 +184,9 @@ func anchored_full_match(path string, parts []string) bool {
 }
 
 // Convert the character classes in a gitignore glob to the syntax used by
-// filepath.Match(), which negates them only with ^, not ! and needs a leading ]
-// to be escaped.
+// path.Match(), which negates them only with ^, not ! and needs a leading ]
+// to be escaped. Not filepath.Match(), which has no escapes on Windows: the
+// paths are matched with / as the separator on every OS.
 func convert_character_classes(glob string) string {
 	if !strings.Contains(glob, "[") {
 		return glob

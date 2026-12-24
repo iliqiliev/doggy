@@ -635,7 +635,13 @@ class BaseChild:
         # Set when kitty itself is run in a window belonging to a domain
         for k in ('KITTY_DOMAIN', 'KITTY_DOMAIN_WINDOW', 'KITTY_DOMAIN_PID'):
             env.pop(k, None)
-        if self.cwd:
+        if is_windows:
+            # The shells of Git for Windows and MSYS2 use PWD when it names
+            # their working directory, keeping it in the form of Windows, so
+            # they show C:\Users\name instead of ~, and report the folder in
+            # that form. Others do not use it.
+            env.pop('PWD', None)
+        elif self.cwd:
             # needed in case cwd is a symlink, in which case shells
             # can use it to display the current directory name rather
             # than the resolved path

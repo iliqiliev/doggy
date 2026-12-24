@@ -287,6 +287,15 @@ _ksi_main() {
                 _ksi_prompt[last_reported_cwd]="$PWD"
                 # Paths such as C:\path on Windows are sent as /C:\path
                 builtin local cwd="$PWD"
+                case "$OSTYPE" in
+                    msys|cygwin)
+                        # The paths of Git for Windows, MSYS2 and Cygwin, such as /c/path
+                        if [[ "$cwd" =~ ^/(cygdrive/)?([a-zA-Z])(/.*)?$ ]]; then
+                            cwd="${BASH_REMATCH[2]^^}:${BASH_REMATCH[3]:-/}"
+                        else
+                            cwd="$(builtin command cygpath -m -- "$cwd" 2>/dev/null)" || cwd="$PWD"
+                        fi;;
+                esac
                 [[ "$cwd" == /* ]] || cwd="/$cwd"
                 builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "$HOSTNAME" "$cwd"
             fi

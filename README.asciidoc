@@ -14,9 +14,7 @@ scoop install iliya/doggy
 ....
 
 Or get a zip from the https://github.com/iliqiliev/doggy/releases[releases],
-unzip it and run `kitty\bin\kitty.exe`. The
-https://github.com/iliqiliev/doggy/releases/tag/windows-latest[windows-latest]
-release is the latest build of the `windows` branch, which has the code.
+unzip it and run `kitty\bin\kitty.exe`. The code is on the `windows` branch.
 
 Working on Windows:
 

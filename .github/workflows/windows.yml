@@ -1,9 +1,8 @@
 name: Windows
 # Cross compiles kitty for Windows with MinGW-w64, as described in windows/Makefile and
-# windows/bundle.py, runs the tests of kitty on Windows with it and publishes the zip of it. Pushes to
-# the windows branch replace the assets of the windows-latest pre-release. Tags
-# windows-v<version of kitty>-<N> make the releases of doggy, the Nth based on that
-# version of kitty, which the Scoop manifest in iliqiliev/iliya-bucket installs.
+# windows/bundle.py and runs the tests of kitty on Windows with it. Tags
+# windows-v<version of kitty>-<N> publish the zip as the releases of doggy, the Nth based on
+# that version of kitty, which the Scoop manifest in iliqiliev/iliya-bucket installs.
 on:
     push:
         branches: [windows]
@@ -215,7 +214,7 @@ jobs:
     publish:
         name: Publish
         needs: [build, test]
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: startsWith(github.ref, 'refs/tags/windows-v')
         runs-on: ubuntu-latest
         permissions:
             contents: write  # to create the release and upload its assets
@@ -232,30 +231,21 @@ jobs:
 
           - name: Replace the assets of the release
             run: |
-                if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-                    tag="${GITHUB_REF#refs/tags/}" title="doggy ${GITHUB_REF#refs/tags/windows-v}" flags=()
-                    # The patch notes are the message of the annotated tag, after its first line
-                    obj=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
-                    if [ -n "$obj" ]; then
-                        gh api "repos/$GH_REPO/git/tags/$obj" --jq .message | tail -n +2 | sed '/./,$!d' > notes.md
-                    fi
-                    [ -s notes.md ] && printf '\n' >> notes.md
-                    printf 'Unzip and run `kitty\\bin\\kitty.exe`, or install it with Scoop:\n\n```\nscoop bucket add iliya https://github.com/iliqiliev/iliya-bucket\nscoop install iliya/doggy\n```\n' >> notes.md
-                else
-                    tag=windows-latest title="doggy, kitty for Windows (latest build of the windows branch)" flags=(--prerelease)
-                    printf 'Built from %s of the %s branch. Unzip and run `kitty\\bin\\kitty.exe`.\n' "$GITHUB_SHA" "$GITHUB_REF_NAME" > notes.md
+                tag="${GITHUB_REF#refs/tags/}" title="doggy ${GITHUB_REF#refs/tags/windows-v}"
+                # The patch notes are the message of the annotated tag, after its first line
+                obj=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq 'select(.object.type == "tag") | .object.sha')
+                if [ -n "$obj" ]; then
+                    gh api "repos/$GH_REPO/git/tags/$obj" --jq .message | tail -n +2 | sed '/./,$!d' > notes.md
                 fi
+                [ -s notes.md ] && printf '\n' >> notes.md
+                printf 'Unzip and run `kitty\\bin\\kitty.exe`, or install it with Scoop:\n\n```\nscoop bucket add iliya https://github.com/iliqiliev/iliya-bucket\nscoop install iliya/doggy\n```\n' >> notes.md
                 if gh release view "$tag" > /dev/null 2>&1; then
-                    # Replace the old zips and, for windows-latest, move the tag to this commit,
-                    # the tags of releases are where they were pushed
+                    # A rerun replaces the old zips, the tag stays where it was pushed
                     while read -r asset; do
                         [ -n "$asset" ] && gh release delete-asset "$tag" "$asset" --yes
                     done < <(gh release view "$tag" --json assets --jq '.assets[].name')
-                    if [ "$tag" = windows-latest ]; then
-                        gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true > /dev/null || true
-                    fi
-                    gh release edit "$tag" --title "$title" --notes-file notes.md "${flags[@]}"
+                    gh release edit "$tag" --title "$title" --notes-file notes.md
                 else
-                    gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md "${flags[@]}"
+                    gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
                 fi
                 gh release upload "$tag" dist/*.zip --clobber

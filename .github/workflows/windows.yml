@@ -205,7 +205,11 @@ jobs:
                 $env:XDG_CONFIG_HOME = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'go-tests\conf')).FullName
                 $env:XDG_CACHE_HOME = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'go-tests\cache')).FullName
                 # Quoted, as PowerShell splits -name=value.ext arguments of programs at the dot
-                go test '-modfile=build\windows\kitten.mod' --tags testing ./...
+                $modfile = '-modfile=build\windows\kitten.mod'
+                # Without the packages that are not built for Windows, see tools/cmd/tool/posix_only_windows.go
+                $packages = go list $modfile ./... | Where-Object { $_ -notmatch '/(kittens/desktop_ui|tools/cmd/domain)$' }
+                if ($LASTEXITCODE -or -not $packages) { throw "Listing the Go packages failed" }
+                go test $modfile --tags testing $packages
                 if ($LASTEXITCODE) { throw "The Go tests failed" }
 
     publish:

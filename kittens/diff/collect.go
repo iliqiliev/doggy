@@ -58,6 +58,9 @@ type link_info struct {
 	compare_as_link bool
 }
 
+// What Windows reports for a symlink that links to itself, in place of ELOOP
+const error_cant_resolve_filename = syscall.Errno(1921)
+
 // link_target returns the target of path if it is a symlink that cannot be read
 // as a file, that is, a broken one or one pointing to a directory. Such symlinks
 // are compared by their targets, like git does. All other symlinks are followed.
@@ -67,7 +70,7 @@ func link_target(path string) (string, bool) {
 			return
 		}
 		s, err := os.Stat(path)
-		broken := errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+		broken := errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) || errors.Is(err, error_cant_resolve_filename)
 		if broken || (err == nil && s.IsDir()) {
 			// on failure the path is read as a file, which reports the error
 			if target, err := os.Readlink(path); err == nil {

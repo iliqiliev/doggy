@@ -165,10 +165,12 @@ class TestRemoteControl(BaseTest):
         from kitty.rc.base import RemoteControlErrorWithoutTraceback
 
         command = command_for_name('signal-child')
+        # Windows has no SIGUSR1 and SIGHUP
+        second, third = ('SIGINT', 'SigAbrt') if sys.platform == 'win32' else ('SIGUSR1', 'SigHup')
         # kitten @ sends the signal names as typed
         window = Mock()
-        command.response_from_kitty(Mock(spec=KittyBoss), window, PayloadGetter(command, {'signals': ['sigterm', 'SIGUSR1', 'SigHup']}))
-        window.signal_child.assert_called_once_with(signal.SIGTERM, signal.SIGUSR1, signal.SIGHUP)
+        command.response_from_kitty(Mock(spec=KittyBoss), window, PayloadGetter(command, {'signals': ['sigterm', second, third]}))
+        window.signal_child.assert_called_once_with(signal.SIGTERM, signal.Signals[second], signal.Signals[third.upper()])
         for bad in ('SIGNOPE', 'SIG_IGN', 'signal'):
             with self.subTest(bad=bad):
                 window = Mock()
@@ -178,7 +180,8 @@ class TestRemoteControl(BaseTest):
         # the signal_child action in kitty.conf
         from kitty.options.utils import signal_child_parse
 
-        self.assertEqual(signal_child_parse('signal_child', 'sigterm SIG_IGN SIGNOPE SigUsr1'), ('signal_child', (signal.SIGTERM, signal.SIGUSR1)))
+        expected = 'signal_child', (signal.SIGTERM, signal.Signals[second])
+        self.assertEqual(signal_child_parse('signal_child', f'sigterm SIG_IGN SIGNOPE {second.title()}'), expected)
 
     def test_launch_wait_for_child_to_exit(self):
         from types import SimpleNamespace

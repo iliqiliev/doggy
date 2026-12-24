@@ -11,7 +11,7 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from kitty.constants import kitty_exe
+from kitty.constants import kitty_console_exe, kitty_exe
 
 from .base import BaseTest
 
@@ -88,10 +88,18 @@ class TestSingleInstance(BaseTest):
             yield server
 
     def test_single_instance_client(self):
+        if sys.platform == 'win32':
+            # kitty.exe, the GUI program, starts in the home folder, kitty.com, which shells run, in theirs
+            self.check_single_instance_client(kitty_exe(), os.path.expanduser('~'))
+            self.check_single_instance_client(kitty_console_exe(), os.getcwd())
+        else:
+            self.check_single_instance_client(kitty_exe(), os.getcwd())
+
+    def check_single_instance_client(self, exe: str, cwd: str) -> None:
         group = f'test-{os.getpid()}'
         with self.listen(group) as server:
             p = subprocess.Popen(
-                [kitty_exe(), '--single-instance', f'--instance-group={group}', '--title', 'si-test-title'],
+                [exe, '--single-instance', f'--instance-group={group}', '--title', 'si-test-title'],
                 env=dict(os.environ, KITTY_SINGLE_INSTANCE_TEST='xyz'),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -113,7 +121,7 @@ class TestSingleInstance(BaseTest):
             msg = json.loads(data.decode('utf-8'))
             self.assertEqual(msg['cmd'], 'new_instance')
             self.assertIn('si-test-title', msg['args'])
-            self.assertEqual(msg['cwd'], os.getcwd())
+            self.assertEqual(os.path.normcase(msg['cwd']), os.path.normcase(cwd))
             self.assertEqual(msg['environ'].get('KITTY_SINGLE_INSTANCE_TEST'), 'xyz')
 
     def test_logout_restore_launch_in_occupied_group(self):

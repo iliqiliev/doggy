@@ -363,7 +363,6 @@ env COLORTERM
                 pty = self.check_bootstrap(sh, tdir, test_script=script, SHELL_INTEGRATION_VALUE='', pre_data='before_tarfile')
                 self.ae(pty.screen_contents(), 'UNTAR_DONE\nld:before_tarfile')
 
-    @unittest.skipIf(is_windows, 'The login shell is detected by POSIX shell scripts on the remote host')
     @retry_on_failure()
     def test_ssh_absolute_remote_dir(self):
         # absolute paths have their leading / removed and so are relative to $HOME
@@ -379,6 +378,7 @@ env COLORTERM
                     pty = self.check_bootstrap(sh, tdir, test_script=script, SHELL_INTEGRATION_VALUE='no-rc', conf=f'remote_dir {remote_dir}')
                     self.ae(pty.screen_contents(), 'UNTAR_DONE\nfound', (sh, remote_dir))
 
+    @unittest.skipIf(is_windows, 'The login shell is detected by POSIX shell scripts on the remote host')
     @retry_on_failure()
     def test_ssh_login_shell_detection(self):
         methods = []

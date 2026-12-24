@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from kitty.child import Child, KittyWrapper, children_of_process, cmdline_of_pid, cwd_of_process, memory_used_by_process_tree_rooted_at
-from kitty.constants import is_macos, is_windows, kitten_exe, kitty_exe
+from kitty.constants import is_macos, is_windows, kitten_exe, kitty_console_exe, kitty_exe
 
 from .base import BaseTest
 
@@ -995,12 +995,18 @@ class BackgroundProcessTest(BaseTest):
             procs.append(real_popen(*a, **kw))
             return procs[-1]
 
+        if is_windows:
+            names = 'FROM_CONF', 'GONE', 'FOO', 'BAR'
+            cmd = [kitty_console_exe(), '+runpy', f"import os; print(*(os.environ.get(k, 'unset') for k in {names!r}))"]
+        else:
+            cmd = ['/bin/sh', '-c', 'echo "${FROM_CONF-unset} ${GONE-unset} ${FOO-unset} ${BAR-unset}"']
+
         def run(env):
             r, w = os.pipe()
             boss = SimpleNamespace(background_process_death_notify_map={})
             try:
                 with patch('kitty.boss.is_wayland', return_value=False), patch('subprocess.Popen', popen):
-                    Boss.run_background_process(boss, ['/bin/sh', '-c', 'echo "${FROM_CONF-unset} ${GONE-unset} ${FOO-unset} ${BAR-unset}"'], env=env, stdout=w)
+                    Boss.run_background_process(boss, cmd, env=env, stdout=w)
             finally:
                 os.close(w)
             with open(r) as f:
@@ -1105,9 +1111,11 @@ class BackgroundLaunchTest(BaseTest):
         from kitty.launch import launch, parse_launch_args
 
         boss = SimpleNamespace(active_window_for_cwd=None, active_window=None, run_background_process=Mock())
-        with patch.dict(os.environ, {'HOME': '/home/someone', 'PROJ': 'proj'}):
+        # expanduser() uses USERPROFILE on Windows
+        home = 'C:\\Users\\someone' if is_windows else '/home/someone'
+        with patch.dict(os.environ, {'HOME': home, 'USERPROFILE': home, 'PROJ': 'proj'}):
             # expanded as for windows, see Child
-            for cwd, expected in (('~/proj', '/home/someone/proj'), ('$HOME/$PROJ', '/home/someone/proj'), ('/abs/dir', '/abs/dir')):
+            for cwd, expected in (('~/proj', f'{home}/proj'), ('$HOME/$PROJ', f'{home}/proj'), ('/abs/dir', '/abs/dir')):
                 spec = parse_launch_args(['--type=background', f'--cwd={cwd}', 'prog'])
                 launch(boss, spec.opts, spec.args)
                 self.ae(boss.run_background_process.call_args.kwargs['cwd'], expected)

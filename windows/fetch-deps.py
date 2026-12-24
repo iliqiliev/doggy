@@ -6,11 +6,17 @@
 # Also downloads ConPTY into build/windows/conpty, and the Symbols Nerd Font that
 # kitty includes into fonts, where setup.py puts it on other systems
 #
-# With the argument mesa, instead puts the DLLs of Mesa that its opengl32.dll
-# needs into build/windows/mesa, for software rendering on machines without
-# OpenGL drivers, such as virtual machines. The OpenGL driver of kitty looks for
-# them in a mesa folder next to the module it is in, see load_opengl32() in
-# gpu/opengl/wgl.c, so this is the folder window-test.exe uses.
+# With the argument mesa, instead builds Mesa into build/windows/mesa, for
+# software rendering on machines without OpenGL drivers, such as virtual
+# machines. The OpenGL driver of kitty looks for it in a mesa folder next to the
+# module it is in, see load_opengl32() in gpu/opengl/wgl.c, so this is the
+# folder window-test.exe uses. Mesa is built with only its llvmpipe driver and
+# the parts of LLVM that llvmpipe uses linked in, from the static libraries of
+# LLVM in MSYS2: two DLLs instead of the 150 MB of LLVM's own DLL, which also
+# makes the first start much faster, as Windows Defender scans the DLLs then.
+# Building it needs meson, ninja, bison, flex and the Python packages mako,
+# PyYAML and packaging. The build is kept in build/windows/packages, for as
+# long as the versions of Mesa and LLVM stay the same.
 #
 # With the argument slang, instead puts the headers of the shader-slang compiler
 # and the DLLs it needs to compile to GLSL into build/windows/slang, the same
@@ -49,6 +55,11 @@ NERD_FONTS_VERSION = '3.5.1'
 NERD_FONTS_SHA256 = '01172f37db8543edb102e5cb5c64101c9f4686630804d49b419aa07b23a69996'
 NERD_FONTS_URL = f'https://github.com/ryanoasis/nerd-fonts/releases/download/v{NERD_FONTS_VERSION}/NerdFontsSymbolsOnly.tar.xz'
 NERD_FONT = 'SymbolsNerdFontMono-Regular.ttf'
+MESA_VERSION = '26.3.3'
+MESA_SHA256 = '36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025'
+MESA_URL = f'https://archive.mesa3d.org/mesa-{MESA_VERSION}.tar.xz'
+# The MSYS2 packages with the static libraries Mesa is linked with, LLVM needs zlib and zstd
+MESA_LIBS = 'llvm', 'zlib', 'zstd'
 # Compiler runtime packages: the runtime DLLs are needed, the compiler is not
 SKIP = {PREFIX + x for x in ('gcc', 'binutils', 'crt', 'headers', 'tcl', 'tk', 'tzdata')}
 
@@ -162,24 +173,118 @@ def pe_imports(path: str) -> list[str]:
     return ans
 
 
+MESA_DLLS = 'opengl32.dll', 'libgallium_wgl.dll'
+MESA_CROSS_FILE = """\
+[binaries]
+c = 'x86_64-w64-mingw32-gcc'
+cpp = 'x86_64-w64-mingw32-g++'
+ar = 'x86_64-w64-mingw32-ar'
+strip = 'x86_64-w64-mingw32-strip'
+windres = 'x86_64-w64-mingw32-windres'
+pkg-config = 'false'
+
+[built-in options]
+# Everything linked in statically, so that the DLLs need only those of Windows
+c_link_args = ['-static', '-s', '-Wl,--gc-sections']
+cpp_link_args = ['-static', '-s', '-Wl,--gc-sections']
+
+[host_machine]
+system = 'windows'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+"""
+# Mesa uses the dependency this subproject declares when there is no LLVM to
+# find, as when cross compiling. The libraries are linked as a group, so that
+# their order does not matter, and only what llvmpipe uses ends up in the DLL.
+MESA_LLVM_SUBPROJECT = """\
+project('llvm', 'cpp', version : '{version}')
+dep_llvm = declare_dependency(
+  compile_args : ['-isystem', '{include}'],
+  link_args : ['-L{lib}', '-Wl,--start-group'] + {libs} + ['-Wl,--end-group', {system_libs}],
+  version : '{version}',
+)
+has_rtti = true
+"""
+MESA_OPTIONS = (
+    '--buildtype=release',
+    '--force-fallback-for=llvm',
+    '-Dplatforms=windows',
+    '-Dgallium-drivers=llvmpipe',
+    '-Dvulkan-drivers=',
+    '-Dllvm=enabled',
+    '-Dshared-llvm=disabled',
+    '-Dopengl=true',
+    '-Dgles1=disabled',
+    '-Dgles2=disabled',
+    '-Degl=disabled',
+    '-Dglx=disabled',
+    '-Dgbm=disabled',
+    '-Dmicrosoft-clc=disabled',
+    '-Dspirv-tools=disabled',
+    '-Dzlib=disabled',
+    '-Dzstd=disabled',
+    '-Dshader-cache=disabled',
+    '-Dexpat=disabled',
+    '-Dvideo-codecs=',
+    '-Dbuild-tests=false',
+)
+
+
 def install_mesa(db: dict[str, dict[str, list[str]]]) -> None:
-    tree, dest = os.path.join(base, 'mesa-packages'), os.path.join(base, 'mesa')
-    install(resolve(db, ['mesa']), tree)
-    bindir = os.path.join(tree, 'bin')
-    available = {x.lower(): x for x in os.listdir(bindir)}
-    needed, queue = set(), ['opengl32.dll']
-    while queue:
-        name = available.get(queue.pop().lower())
-        if name and name not in needed:  # the others are from Windows
-            needed.add(name)
-            queue.extend(pe_imports(os.path.join(bindir, name)))
+    dest = os.path.join(base, 'mesa')
+    packages = {PREFIX + x: db[PREFIX + x] for x in MESA_LIBS}
+    llvm_version = packages[PREFIX + 'llvm']['VERSION'][0]
+    built = os.path.join(cache, f'mesa-{MESA_VERSION}-llvm-{llvm_version}.zip')
+    if not os.path.exists(built):
+        build_mesa(packages, built)
     shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(dest)
-    for name in needed:
-        shutil.copy2(os.path.join(bindir, name), dest)
-    shutil.rmtree(tree)
-    size = sum(os.path.getsize(os.path.join(dest, x)) for x in needed)
-    print(f'Installed the {len(needed)} DLLs of Mesa, {size / 1e6:.0f} MB, into {dest}')
+    with zipfile.ZipFile(built) as zf:
+        zf.extractall(dest)
+    size = sum(os.path.getsize(os.path.join(dest, x)) for x in MESA_DLLS)
+    print(f'Installed Mesa {MESA_VERSION} with LLVM {llvm_version}, {size / 1e6:.0f} MB, into {dest}')
+
+
+def build_mesa(packages: dict[str, dict[str, list[str]]], built: str) -> None:
+    work = os.path.join(base, 'mesa-build')
+    libs, source, build_dir = (os.path.join(work, x) for x in ('libs', 'source', 'build'))
+    shutil.rmtree(work, ignore_errors=True)
+    install(packages, libs)
+    os.makedirs(source)
+    path = cached_download(MESA_URL, f'mesa-{MESA_VERSION}.tar.xz', MESA_SHA256)
+    subprocess.check_call(['tar', '-xf', path, '-C', source, '--strip-components=1'])
+    libdir = os.path.join(libs, 'lib')
+    archives = sorted(os.path.join(libdir, x) for x in os.listdir(libdir) if x.startswith('libLLVM') and x.endswith('.a') and not x.endswith('.dll.a'))
+    system_libs = 'z zstd psapi shell32 ole32 uuid advapi32 ws2_32 ntdll version'.split()
+    subproject = os.path.join(source, 'subprojects', 'llvm')
+    os.makedirs(subproject)
+    with open(os.path.join(subproject, 'meson.build'), 'w') as f:
+        f.write(
+            MESA_LLVM_SUBPROJECT.format(
+                version=packages[PREFIX + 'llvm']['VERSION'][0].partition('-')[0],
+                include=os.path.join(libs, 'include'),
+                lib=libdir,
+                libs=repr(archives),
+                system_libs=', '.join(repr('-l' + x) for x in system_libs),
+            )
+        )
+    cross_file = os.path.join(work, 'cross.ini')
+    with open(cross_file, 'w') as f:
+        f.write(MESA_CROSS_FILE)
+    subprocess.check_call(['meson', 'setup', build_dir, source, '--cross-file', cross_file, *MESA_OPTIONS])
+    subprocess.check_call(['ninja', '-C', build_dir])
+    outputs = {'opengl32.dll': 'src/gallium/targets/libgl-gdi', 'libgallium_wgl.dll': 'src/gallium/targets/wgl'}
+    # Such as libstdc++-6.dll or libLLVM-23.dll: Mesa must need only the DLLs of Windows besides its own
+    msys2_dlls = {x.lower() for x in os.listdir(os.path.join(libs, 'bin')) if x.endswith('.dll')}
+    for name, folder in outputs.items():
+        imports = {x.lower() for x in pe_imports(os.path.join(build_dir, folder, name))} - {x.lower() for x in MESA_DLLS}
+        if unexpected := sorted(x for x in imports if x in msys2_dlls or x.startswith('lib')):
+            raise SystemExit(f'{name} of Mesa needs DLLs that are not part of Windows: {unexpected}')
+    with zipfile.ZipFile(built + '.part', 'w', zipfile.ZIP_DEFLATED) as zf:
+        for name, folder in outputs.items():
+            zf.write(os.path.join(build_dir, folder, name), name)
+    os.replace(built + '.part', built)
+    shutil.rmtree(work)
 
 
 def install_slang() -> None:

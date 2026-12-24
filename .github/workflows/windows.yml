@@ -31,10 +31,11 @@ jobs:
             WINEPREFIX: /tmp/wineprefix
             GOFLAGS: -modcacherw
         steps:
-          - name: Install the cross compiler and Wine
+          - name: Install the cross compiler, Wine and the build tools of Mesa
             run: |
                 sed -i 's/^#\[multilib\]/[multilib]/; /^\[multilib\]/{n;s/^#//}' /etc/pacman.conf
-                pacman -Syu --noconfirm --needed mingw-w64-gcc mingw-w64-winpthreads wine make pkgconf python git zip unzip tar xz zstd
+                pacman -Syu --noconfirm --needed mingw-w64-gcc mingw-w64-winpthreads wine make pkgconf python git zip unzip tar xz zstd \
+                    meson ninja python-mako python-yaml python-packaging bison flex
 
           - name: Checkout source code
             uses: actions/checkout@v7.0.1
@@ -52,14 +53,14 @@ jobs:
               go-version-file: go.mod
               cache: false
 
-          - name: Cache the downloaded libraries
+          - name: Cache the downloaded libraries and the build of Mesa
             uses: actions/cache@v6.1.0
             with:
               path: build/windows/packages
               key: windows-packages-${{ hashFiles('windows/fetch-deps.py') }}
               restore-keys: windows-packages-
 
-          - name: Download the libraries, ConPTY, Mesa and shader-slang
+          - name: Download the libraries, ConPTY and shader-slang, and build Mesa
             run: |
                 python3 windows/fetch-deps.py | grep -v '^Downloading'
                 python3 windows/fetch-deps.py mesa | grep -v '^Downloading'

@@ -663,6 +663,14 @@ Detailed list of changes
 - Fix using an absolute path with :code:`globinclude` in :file:`kitty.conf`
   causing an error
 
+- Fix :ac:`toggle_layout` not switching back to the previous layout when the
+  name used differs in case from the enabled layout or omits some or all of its
+  options (:pull:`11192`)
+
+- Fix switching to the already active layout, for example with
+  :ac:`goto_layout`, causing the previously used layout to be forgotten, so that
+  :ac:`last_used_layout` and :ac:`toggle_layout` then did nothing
+
 - kitten @: Ignore trailing whitespace in passwords read from a file descriptor
   with :option:`kitten @ --password-file`, as is done for files and STDIN, so
   that, for example, ``--password-file fd:3 3<<<"$password"`` works
@@ -675,6 +683,44 @@ Detailed list of changes
   the setting when sent back. The rectangle extent was reported as ``1*x``,
   which means the stream extent, and a blinking block cursor as ``0 q``, which
   resets the cursor to the configured shape (:pull:`11190`)
+
+- Fix the CUU and CPL escape codes not stopping at the top margin of the
+  scroll region when the cursor starts below the region, and CUD and CNL not
+  stopping at the bottom margin when it starts above it, as xterm does
+  (:pull:`11191`)
+
+- Fix the VPR escape code stopping at the bottom margin of the scroll region
+  when not in origin mode, unlike in xterm
+
+- diff kitten: Fix selecting text with the mouse not copying it to the
+  clipboard when :opt:`copy_on_select` is set to ``yes``, and copy it to the
+  primary selection as well as the clipboard, as kitty does (:pull:`11193`)
+
+- diff kitten: Fix the changed part of a line not being highlighted when the
+  added or removed text is the same as the text next to it, as when ``x = 1``
+  is changed to ``x = 1 1``, or when a non-ASCII character is changed into
+  another one, as when ``café`` is changed to ``cafè`` (:pull:`11189`)
+
+- diff kitten: Fix a character not being highlighted when :opt:`kitten-diff.word_regex`
+  matches pieces of a line that touch each other
+
+- diff kitten: Fix nothing being highlighted in a changed line when only the
+  text between words, such as the whitespace, is changed and
+  :opt:`kitten-diff.word_diff_mode` is ``words``
+
+- diff kitten: Fix nothing being highlighted when the change is to only part of
+  a character made of multiple code points, such as the skin tone of an emoji or
+  a combining accent
+
+- diff kitten: Fix highlighted whitespace not being shown as highlighted when it
+  follows other whitespace
+
+- ssh kitten and kittens that run a shell: Fix :opt:`shell_integration` values
+  separated by tabs or more than one space being ignored, a single invalid
+  value causing all the others to be ignored, and the value from
+  :file:`kitty.conf` being used without being parsed. These could turn on shell
+  integration, or modification of the shell rc files, that had been turned off
+  (:pull:`11194`)
 
 
 0.51.1 [2026-11-23]

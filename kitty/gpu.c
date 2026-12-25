@@ -149,6 +149,7 @@ load_gpu_driver_candidates(const GPUNativeWindow *display, size_t max_attempts, 
         const char *err = load_gpu_driver(c->path, candidates.debug_rendering, renderer);
         if (!err) {
             if (gpu_driver.api.connect(gpu_driver.driver, display)) {
+                gpu_driver.software = c->software;
                 if (candidates.debug_rendering) timed_debug_print("Using the %s%s GPU driver\n", c->name, kind);
                 return true;
             }

@@ -19,6 +19,7 @@ typedef struct GPUDriver {
     void *driver;
     void *dl_handle;
     bool initialized;
+    bool software; // loaded for the software value of the gpu_driver option
 } GPUDriver;
 
 extern GPUDriver gpu_driver;

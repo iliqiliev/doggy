@@ -2552,7 +2552,7 @@ switch_gpu_driver_after_failure(bool is_first_window, const GPUFailure failure) 
         native_window_for_gpu(NULL, &display);
         const char *err = load_next_gpu_driver(&display);
         if (!err) {
-            log_error("%s, using the %s GPU driver instead", failure, gpu_driver_name());
+            log_error("%s, using %s%s GPU driver instead", failure, gpu_driver.software ? "software rendering with the " : "the ", gpu_driver_name());
             return true;
         }
         PyErr_Format(PyExc_OSError, "%s. Other GPU drivers are also not usable:\n%s", failure, err);

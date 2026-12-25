@@ -4,7 +4,7 @@ doggy is a fork of kitty that ports it to Windows. It is a `slop` port,
 written mostly by an AI coding agent, so expect no guarantees, and please
 don't report its bugs upstream. The programs keep the kitty names (`kitty.exe`,
 `kitten.exe`, `~/.config/kitty`, `TERM=xterm-kitty`), so programs that support
-kitty work with it.
+kitty work with it. It needs 64-bit Windows 11.
 
 Install it with https://scoop.sh[Scoop]:
 

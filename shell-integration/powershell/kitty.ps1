@@ -86,7 +86,9 @@ function Global:prompt {
     if (__ksi_wants 'title') {
         $title = "$loc"
         if ($HOME -and ($title -eq $HOME -or $title.StartsWith("$HOME\"))) { $title = '~' + $title.Substring($HOME.Length) }
-        $out += "$e]2;$(__ksi_remove_control_chars $title)$st"
+        # With forward slashes, as on other systems, Windows accepts them too
+        if ($loc.Provider.Name -eq 'FileSystem') { $title = $title.Replace('\', '/') }
+        $out +="$e]2;$(__ksi_remove_control_chars $title)$st"
     }
     if (__ksi_wants 'cursor') { $out += "$e[5 q" }  # a blinking beam at the prompt
     $Global:LASTEXITCODE = $exit_code

@@ -866,7 +866,7 @@ func for_shell_relative(x string) string {
 	if rel, is_under, err := utils.RelativeIfUnder(default_cwd, x, false); err == nil && is_under {
 		x = rel
 	}
-	return shlex.Quote(x)
+	return shlex.Quote(display_path(x))
 }
 
 func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
@@ -915,6 +915,8 @@ func main(_ *cli.Command, opts *Options, args []string) (rc int, err error) {
 			}
 			fmt.Println(s)
 		} else {
+			selections = utils.Map(display_path, selections)
+			payload["paths"] = selections
 			var m string
 			switch opts.OutputFormat {
 			case "shell":

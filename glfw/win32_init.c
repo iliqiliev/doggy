@@ -303,6 +303,10 @@ _glfwPlatformInit(bool *supports_window_occlusion) {
     // Fails if already set by the manifest of the executable, which is fine
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     _glfw.win32.instance = GetModuleHandleW(NULL);
+    // Timeouts of waits, such as those of the I/O thread, are otherwise
+    // rounded up to the system timer tick of 15.6 ms, which delays output
+    // and input. Windows 11 ignores this while the windows are not visible.
+    _glfw.win32.timer_period_raised = timeBeginPeriod(1) == TIMERR_NOERROR;
     _glfw.win32.poll_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!_glfw.win32.poll_timer) _glfw.win32.poll_timer = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
     if (!_glfw.win32.poll_timer) {
@@ -340,6 +344,7 @@ _glfwPlatformTerminate(void) {
     if (_glfw.win32.helper_window_class) UnregisterClassW(MAKEINTATOM(_glfw.win32.helper_window_class), _glfw.win32.instance);
     if (_glfw.win32.window_class) UnregisterClassW(MAKEINTATOM(_glfw.win32.window_class), _glfw.win32.instance);
     if (_glfw.win32.poll_timer) CloseHandle(_glfw.win32.poll_timer);
+    if (_glfw.win32.timer_period_raised) timeEndPeriod(1);
     EventLoopData *eld = &_glfw.win32.eventLoopData;
     removeAllTimers(eld);
     free(eld->timers);

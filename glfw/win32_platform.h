@@ -42,6 +42,7 @@
 #undef APIENTRY
 #include <windows.h>
 #include <dwmapi.h>
+#include <timeapi.h>
 #include "backend_utils.h"
 #include "posix_thread.h"
 #include "null_joystick.h"
@@ -93,6 +94,7 @@ typedef struct _GLFWlibraryWin32 {
     bool altgr_down;
     bool setting_clipboard;
     bool ole_initialized;
+    bool timer_period_raised;
     GLFWColorScheme color_scheme;
     _GLFWwindow *disabledCursorWindow;
     double restoreCursorPosX, restoreCursorPosY;

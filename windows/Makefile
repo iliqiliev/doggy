@@ -36,7 +36,7 @@ $(OUT)/window-test.exe: window-test.c $(WINDOW_SOURCES) $(wildcard ../glfw/*.h .
 	mkdir -p $(OUT)
 	$(CC) $(filter-out -municode,$(CFLAGS)) -Wno-missing-field-initializers -Wno-format -Wno-format-extra-args \
 		-mno-ms-bitfields -D_FILE_OFFSET_BITS=64 -D_GLFW_WIN32 -include compat/compat.h -Icompat -I.. -I../glfw \
-		-static -o $@ window-test.c $(WINDOW_SOURCES) -lgdi32 -limm32 -ldwmapi -lbcrypt -lole32 -luuid
+		-static -o $@ window-test.c $(WINDOW_SOURCES) -lgdi32 -limm32 -ldwmapi -lbcrypt -lole32 -luuid -lwinmm
 
 # The modules kitty loads at runtime, see glfw_path() and gpu_driver_path() in
 # kitty/constants.py. The OpenGL driver looks for Mesa, for software rendering,
@@ -49,7 +49,7 @@ MODULE_CFLAGS = $(filter-out -municode,$(CFLAGS)) -g -Wno-missing-field-initiali
 $(OUT)/kitty/glfw-win32.dll: $(GLFW_WIN32_SOURCES) $(wildcard ../glfw/*.h compat/*.h compat/sys/*.h) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(MODULE_CFLAGS) -D_GLFW_WIN32 -D_GLFW_BUILD_DLL -I../glfw -shared -static -o $@ $(GLFW_WIN32_SOURCES) \
-		-lgdi32 -limm32 -ldwmapi -lbcrypt -lole32 -luuid
+		-lgdi32 -limm32 -ldwmapi -lbcrypt -lole32 -luuid -lwinmm
 
 $(OUT)/kitty/opengl.dll: $(OPENGL_SOURCES) $(wildcard ../gpu/*.h ../gpu/opengl/*.h compat/*.h compat/sys/*.h) Makefile
 	@mkdir -p $(dir $@)

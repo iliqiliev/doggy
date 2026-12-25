@@ -773,6 +773,12 @@ def resolves_via_magic_dir(path: str) -> bool:
     return False
 
 
+def is_unc_path(path: str) -> bool:
+    # Whether a Windows path is a UNC path, such as \\server\share, or a
+    # device path, such as \\?\C:\file or \\.\pipe\name, with either slash
+    return len(path) > 1 and path[0] in '\\/' and path[1] in '\\/'
+
+
 def is_ok_to_read_image_path(path: str) -> bool:
     """Check if path may be read, based only on the path itself.
 
@@ -782,7 +788,14 @@ def is_ok_to_read_image_path(path: str) -> bool:
     """
     if not path or resolves_via_magic_dir(path):
         return False
+    # Opening a file on another computer, a UNC path such as
+    # \\server\share\file, sends the credentials of the Windows user to it,
+    # and device paths, such as \\.\COM1 or CON, are not files
+    if sys.platform == 'win32' and (is_unc_path(path) or os.path.isreserved(path)):
+        return False
     path = os.path.abspath(os.path.realpath(path))
+    if sys.platform == 'win32' and is_unc_path(path):  # links can point to other computers too
+        return False
     parts = path.split(os.sep)[1:]
     if len(parts) < 1:
         return False

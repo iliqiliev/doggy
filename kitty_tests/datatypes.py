@@ -669,6 +669,14 @@ class TestDataTypes(BaseTest):
             finally:
                 os.close(fifo_fd)
                 os.remove(fifo)
+        if is_windows:
+            # Opening these would send the credentials of the user to other computers
+            for path in (r'\\server\share\a.png', '//server/share/a.png', r'\/server\share\a.png', r'\\?\UNC\server\share\a.png', r'\\127.0.0.1\C$\a.png'):
+                self.assertFalse(is_ok_to_read_image_path(path), path)
+            # Devices are not files
+            for path in ('CON', 'nul', r'C:\x\COM1', r'C:\x\aux.png', r'\\.\pipe\x', r'\\?\C:\a.png'):
+                self.assertFalse(is_ok_to_read_image_path(path), path)
+            self.assertTrue(is_ok_to_read_image_path(r'C:\x\console.png'))
         if os.path.isdir('/dev/shm'):
             with tempfile.NamedTemporaryFile(dir='/dev/shm') as tf:
                 self.assertTrue(is_ok_to_read_image_file(tf.name, tf.fileno()), fifo)

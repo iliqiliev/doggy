@@ -1119,3 +1119,53 @@ class BackgroundLaunchTest(BaseTest):
                 spec = parse_launch_args(['--type=background', f'--cwd={cwd}', 'prog'])
                 launch(boss, spec.opts, spec.args)
                 self.ae(boss.run_background_process.call_args.kwargs['cwd'], expected)
+
+
+@unittest.skipUnless(is_windows, 'Batch files are run by cmd.exe on Windows')
+class Win32BatchFileTest(BaseTest):
+    def test_batch_file_arguments(self):
+        import json
+
+        from kitty.fast_data_types import win32_batch_command_line
+        from kitty.utils import popen_args
+
+        self.assertIsNone(win32_batch_command_line(None, ('prog.exe', 'a&b')))
+        self.assertIsNone(win32_batch_command_line('C:\\x\\prog.exe', ('x.cmd', 'a&b')))
+        with tempfile.TemporaryDirectory() as tdir:
+            pwned = os.path.join(tdir, 'pwned')
+            # A batch file that passes its arguments on, as the code.cmd of VS Code does
+            script = os.path.join(tdir, 'show args.CMD')
+            with open(script, 'w') as f:
+                f.write(f'@"{kitty_console_exe()}" +runpy "import sys, json; print(json.dumps(sys.argv[1:]))" %*\r\n')
+            args = [
+                'plain',
+                'two words',
+                '',
+                f'x&echo.>{pwned}',
+                f'"&echo.>{pwned}',
+                f'x|echo.>{pwned}',
+                f'^&echo.>{pwned}',
+                f'<{pwned}',
+                '%PATH%',
+                '%%cd%%',
+                '!PATH!',
+                'trailing\\',
+                'C:\\dir with space\\',
+                'back\\"slash',
+                '"quoted"',
+                'é😀',
+            ]
+            for program in (script, script + '. ', None):
+                cmd = [program or script] + args
+                if program is None:  # found from argv[0]
+                    self.assertIsNotNone(win32_batch_command_line(None, tuple(cmd)))
+                a, executable = popen_args(cmd)
+                self.assertTrue(executable and executable.lower().endswith('\\cmd.exe'), executable)
+                cp = subprocess.run(a, executable=executable, capture_output=True, encoding='utf-8')
+                self.assertFalse(os.path.exists(pwned), cp)
+                self.ae(json.loads(cp.stdout), args, cp)
+            for bad in ('a\nb', 'a\rb'):
+                with self.assertRaisesRegex(OSError, 'line breaks'):
+                    win32_batch_command_line(script, (script, bad))
+            with self.assertRaises(OSError):
+                win32_batch_command_line('C:\\x\\a"b.bat', ('x',))

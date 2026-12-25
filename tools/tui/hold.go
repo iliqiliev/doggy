@@ -9,6 +9,7 @@ import (
 	"os/exec"
 
 	"github.com/kovidgoyal/kitty/tools/tui/loop"
+	"github.com/kovidgoyal/kitty/tools/utils"
 )
 
 var _ = fmt.Print
@@ -104,7 +105,10 @@ func ExecAndHoldTillEnter(cmdline []string) (int, error) {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	var ee *exec.ExitError
-	err := cmd.Run()
+	err := utils.QuoteForBatchFile(cmd)
+	if err == nil {
+		err = cmd.Run()
+	}
 	_, _ = os.Stdout.WriteString(PROGRAM_STATUS_PROCESS_EXITED)
 	is_exit_error := err != nil && errors.As(err, &ee)
 	if err != nil && !is_exit_error {

@@ -103,6 +103,13 @@ pid_t win32_spawn(
     void *extra_handle,
     bool inherit_cursor,
     int *pty_fd);
+// If program, or argv[0] when program is NULL or empty, is a batch file, sets
+// *application to the path of cmd.exe and *cmdline to the command line that
+// runs it with argv quoted for cmd.exe, both to free(), see win32_spawn(),
+// which does this itself. Otherwise both are NULL. Returns false with the
+// error in win32_last_error_message() when an argument cannot be passed to
+// a batch file.
+bool win32_batch_command_line(const char *program, const char *const *argv, wchar_t **application, wchar_t **cmdline);
 typedef struct {
     unsigned long pid;
     wchar_t name[260]; // of the executable

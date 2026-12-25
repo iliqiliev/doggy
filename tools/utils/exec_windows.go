@@ -19,6 +19,9 @@ func Exec(argv0 string, argv []string, envv []string) error {
 	c.Args = argv
 	c.Env = envv
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := QuoteForBatchFile(c); err != nil {
+		return err
+	}
 	signal.Ignore(os.Interrupt)
 	err := c.Run()
 	var ee *exec.ExitError

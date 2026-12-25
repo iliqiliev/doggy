@@ -246,7 +246,10 @@ func RunCommandRestoringTerminalToSaneStateAfter(cmd []string, process_exit_toke
 	// subprocess on Ctrl+C. We cant use signal.Ignore as it doesnt reset
 	// sigprocmask so subsequent unix.Exec will inherit blocked SIGINT
 	ignore_sigint_channel := make(chan os.Signal, 512)
-	if err = c.Start(); err != nil {
+	if err = utils.QuoteForBatchFile(c); err == nil {
+		err = c.Start()
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, cmd[0], "failed to start with error:", err)
 		return
 	}

@@ -255,6 +255,25 @@ win32_handle_owned_by_current_user_py(PyObject *self UNUSED, PyObject *handle) {
     Py_RETURN_FALSE;
 }
 
+static PyObject *
+win32_batch_command_line_py(PyObject *self UNUSED, PyObject *args) {
+    const char *program;
+    PyObject *argv_p;
+    if (!PyArg_ParseTuple(args, "zO!", &program, &PyTuple_Type, &argv_p)) return NULL;
+    if (!PyTuple_GET_SIZE(argv_p)) {
+        PyErr_SetString(PyExc_ValueError, "No command to run");
+        return NULL;
+    }
+    const char **argv = string_list(argv_p);
+    if (!argv) return NULL;
+    wchar_t *application, *cmdline;
+    const bool ok = win32_batch_command_line(program, argv, &application, &cmdline);
+    free(argv);
+    if (!ok) return PyErr_Format(PyExc_OSError, "%s", win32_last_error_message());
+    if (!application) Py_RETURN_NONE;
+    return Py_BuildValue("NN", take_wide_string(application), take_wide_string(cmdline));
+}
+
 static PyMethodDef module_methods[] = {
     {"win32_process_info",
      (PyCFunction)win32_process_info_py,
@@ -308,6 +327,13 @@ static PyMethodDef module_methods[] = {
      (PyCFunction)win32_pty_close_py,
      METH_VARARGS,
      "win32_pty_close(pty_fd) -> None\n\nClose the ConPTY of a child started by spawn_in_conpty(), when it is not run by a ChildMonitor."},
+    {"win32_batch_command_line",
+     (PyCFunction)win32_batch_command_line_py,
+     METH_VARARGS,
+     "win32_batch_command_line(program, argv) -> (path of cmd.exe, command line) or None\n\n"
+     "When program, or argv[0] when program is None, is a batch file, the program and command line that run it with argv\n"
+     "quoted for cmd.exe, which interprets characters such as & in the arguments of batch files. None for other programs.\n"
+     "Raises OSError when an argument cannot be passed to a batch file."},
     {"spawn_in_conpty",
      (PyCFunction)spawn_in_conpty,
      METH_VARARGS,

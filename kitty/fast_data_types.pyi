@@ -1093,6 +1093,9 @@ def win32_memory_of_process(pid: int) -> int:
 def win32_reap_child() -> tuple[int, int]:
     pass
 
+def win32_batch_command_line(program: str | None, argv: tuple[str, ...]) -> tuple[str, str] | None:
+    pass
+
 def spawn_in_conpty(
     exe: str | None,
     cwd: str | None,

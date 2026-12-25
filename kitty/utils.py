@@ -279,9 +279,32 @@ def open_cmd(
     if extra_env:
         env = os.environ.copy()
         env.update(extra_env)
+    args, executable = popen_args(tuple(cmd))
     return subprocess.Popen(
-        tuple(cmd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=cwd or None, preexec_fn=clear_handled_signals, env=env
+        args,
+        executable=executable,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=cwd or None,
+        preexec_fn=clear_handled_signals,
+        env=env,
     )
+
+
+def popen_args(cmd: Sequence[str]) -> tuple[Sequence[str] | str, str | None]:
+    # The args and executable for subprocess.Popen() to run cmd. On Windows
+    # batch files are run by cmd.exe, which interprets characters such as &
+    # in their arguments, so they get arguments quoted for cmd.exe, which
+    # Python does not do.
+    if sys.platform == 'win32' and cmd:
+        import shutil
+
+        from .fast_data_types import win32_batch_command_line
+
+        if r := win32_batch_command_line(shutil.which(cmd[0]) or cmd[0], tuple(cmd)):
+            return r[1], r[0]
+    return cmd, None
 
 
 # The types of files that Windows runs when they are opened, besides those in PATHEXT

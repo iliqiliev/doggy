@@ -209,6 +209,7 @@ from .utils import (
     parse_address_spec,
     parse_os_window_state,
     platform_window_id,
+    popen_args,
     resolve_custom_file,
     safe_print,
     sanitize_control_codes,
@@ -4019,8 +4020,10 @@ class Boss:
                         # handles can be inherited, of the file descriptors
                         # only the standard ones are inherited
                         si = subprocess.STARTUPINFO(lpAttributeList={'handle_list': [remote.fileno()]}) if allow_remote_control else None
+                        args, executable = popen_args(cmd)
                         p = subprocess.Popen(
-                            cmd,
+                            args,
+                            executable=executable,
                             env=env,
                             cwd=cwd,
                             stdin=stdin,

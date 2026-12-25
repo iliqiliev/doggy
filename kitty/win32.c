@@ -854,6 +854,122 @@ append_quoted(WBuf *b, const WCHAR *arg) {
     wappend(b, L"\"", 1);
 }
 
+// Batch files {{{
+// CreateProcessW() runs batch files with cmd.exe, which interprets characters
+// such as & and % in their arguments, so a file name or URL given to an
+// editor that is a batch file, such as the code.cmd of VS Code, could run
+// commands. So batch files are run with cmd.exe explicitly, with their
+// arguments quoted for it, as Rust does, see make_bat_command_line() in
+// library/std/src/sys/args/windows.rs.
+
+static bool
+is_batch_file(const WCHAR *path) {
+    // Windows ignores the dots and spaces at the end of file names
+    size_t n = wcslen(path);
+    while (n && (path[n - 1] == L'.' || path[n - 1] == L' ')) n--;
+    return n > 4 && (_wcsnicmp(path + n - 4, L".bat", 4) == 0 || _wcsnicmp(path + n - 4, L".cmd", 4) == 0);
+}
+
+static bool
+append_batch_arg(WBuf *b, const WCHAR *arg) {
+    if (wcspbrk(arg, L"\r\n")) {
+        // cmd.exe ends the command line at them
+        snprintf(error_message, sizeof(error_message), "Arguments of batch files cannot contain line breaks");
+        return false;
+    }
+    const size_t len = wcslen(arg);
+    // Quoted when empty, so that it is not dropped, and when it ends with a
+    // backslash, for batch files that quote %~1 themselves
+    bool quote = !len || arg[len - 1] == L'\\';
+    for (const WCHAR *c = arg; *c && !quote; c++) {
+        // All ASCII symbols are quoted, except those known to be safe
+        if ((*c < 128 && !iswalnum(*c) && !wcschr(L"#$*+-./:?@\\_", *c)) || iswcntrl(*c)) quote = true;
+    }
+    if (quote) wappend(b, L"\"", 1);
+    size_t backslashes = 0;
+    for (const WCHAR *c = arg; *c; c++) {
+        if (*c == L'\\') backslashes++;
+        else {
+            if (*c == L'"') {
+                // The backslashes before a quote are doubled and the quote is doubled
+                for (size_t i = 0; i < backslashes; i++) wappend(b, L"\\", 1);
+                wappend(b, L"\"", 1);
+            } else if (*c == L'%') {
+                // %cd:~,% expands to nothing, which stops cmd.exe from
+                // expanding a variable named by what follows
+                wappend(b, L"%%cd:~,", 7);
+            }
+            backslashes = 0;
+        }
+        wappend(b, c, 1);
+    }
+    if (quote) {
+        for (size_t i = 0; i < backslashes; i++) wappend(b, L"\\", 1);
+        wappend(b, L"\"", 1);
+    }
+    return true;
+}
+
+// The command line that runs the batch file script with args, which ends
+// with a NULL, and the path of cmd.exe as *application, to free(). Returns
+// false with the error in win32_last_error_message() on failure.
+static bool
+batch_command_line(const WCHAR *script, const char *const *args, WBuf *cmdline, WCHAR **application) {
+    // Windows file names cannot contain quotes or end with a backslash
+    if (wcschr(script, L'"') || script[wcslen(script) - 1] == L'\\') {
+        snprintf(error_message, sizeof(error_message), "The name of the batch file is not valid");
+        return false;
+    }
+    WCHAR sysdir[MAX_PATH];
+    const UINT n = GetSystemDirectoryW(sysdir, MAX_PATH - 16);
+    if (!n || n >= MAX_PATH - 16) {
+        set_error_message("GetSystemDirectoryW() failed", GetLastError());
+        return false;
+    }
+    wcscpy(sysdir + n, L"\\cmd.exe");
+    // /e:ON for the %cd:~,% above, the whole command is quoted once more
+    static const WCHAR start[] = L"cmd.exe /e:ON /v:OFF /d /c \"\"";
+    wappend(cmdline, start, wcslen(start));
+    wappend(cmdline, script, wcslen(script));
+    wappend(cmdline, L"\"", 1);
+    for (const char *const *a = args; *a; a++) {
+        WCHAR *w = to_wide(*a);
+        if (!w) {
+            set_error_message("An argument is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION);
+            return false;
+        }
+        wappend(cmdline, L" ", 1);
+        const bool ok = append_batch_arg(cmdline, w);
+        free(w);
+        if (!ok) return false;
+    }
+    wappend(cmdline, L"\"", 1);
+    if (cmdline->failed || !(*application = _wcsdup(sysdir))) {
+        set_error_message("Out of memory", ERROR_OUTOFMEMORY);
+        return false;
+    }
+    return true;
+}
+
+bool
+win32_batch_command_line(const char *program, const char *const *argv, wchar_t **application, wchar_t **cmdline) {
+    *application = *cmdline = NULL;
+    WCHAR *script = to_wide(program && *program ? program : argv[0]);
+    if (!script) {
+        set_error_message("The program is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION);
+        return false;
+    }
+    bool ok = true;
+    if (is_batch_file(script)) {
+        WBuf b = {0};
+        if ((ok = batch_command_line(script, argv + 1, &b, application))) *cmdline = b.data;
+        else free(b.data);
+    }
+    free(script);
+    return ok;
+}
+// }}}
+
 // The parts of win32_spawn() that free memory on failure
 typedef struct {
     WBuf cmdline, env;
@@ -907,7 +1023,14 @@ win32_spawn(
         errno = err;                  \
         return -1;                    \
     }
-    for (const char *const *a = argv; *a; a++) {
+    // cmd.exe as d.exe for batch files
+    if (!win32_batch_command_line(exe, argv, &d.exe, &d.cmdline.data)) {
+        free_spawn_data(&d);
+        errno = EINVAL;
+        return -1;
+    }
+    const bool is_batch = d.exe != NULL;
+    for (const char *const *a = argv; *a && !is_batch; a++) {
         WCHAR *w = to_wide(*a);
         if (!w) fail("An argument is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
         if (a != argv) wappend(&d.cmdline, L" ", 1);
@@ -924,7 +1047,7 @@ win32_spawn(
         wappend(&d.env, L"", 1); // the block ends with an empty string
     }
     if (cwd && *cwd && !(d.cwd = to_wide(cwd))) fail("The working directory is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
-    if (exe && *exe && !(d.exe = to_wide(exe))) fail("The program is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
+    if (!is_batch && exe && *exe && !(d.exe = to_wide(exe))) fail("The program is not valid UTF-8", ERROR_NO_UNICODE_TRANSLATION, EINVAL);
     if (d.cmdline.failed || d.env.failed) fail("Out of memory", ERROR_OUTOFMEMORY, ENOMEM);
 
     const int fd = win32_pty_pipes(&d.their_input, &d.their_output);

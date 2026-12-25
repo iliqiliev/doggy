@@ -256,13 +256,13 @@ func TestChooseFilesGitRepos(t *testing.T) {
 		// which are not used outside of repositories
 		"p/.gitignore": "n",
 		"p/n":          "",
-		// a worktree of that repository
-		"w/.git": "gitdir: /r/.git/worktrees/w\n",
+		// a worktree of that repository, absolute paths start with a drive on Windows
+		"w/.git": "gitdir: " + filepath.VolumeName(os.Getenv("SystemDrive")) + "/r/.git/worktrees/w\n",
 		"w/x":    "",
 		"w/y":    "",
 	})
 	ch := make(chan bool)
-	s := new_filesystem_scanner("/", ch, nil)
+	s := new_filesystem_scanner(string(os.PathSeparator), ch, nil)
 	s.dir_reader = root.ReadDir
 	s.file_reader = root.ReadFile
 	s.Start()
@@ -273,7 +273,7 @@ func TestChooseFilesGitRepos(t *testing.T) {
 	}
 	actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&CollectionIndex{}))
 	// batches are in breadth first order with the entries of each directory sorted
-	if diff := cmp.Diff(strings.Split(`n p r w n/s p/n r/s r/sm w/y n/s/build n/s/k.log r/s/t r/sm/q r/sm/x r/sm/z n/s/build/f r/s/t/a`, ` `), actual); diff != "" {
+	if diff := cmp.Diff(from_slash(strings.Split(`n p r w n/s p/n r/s r/sm w/y n/s/build n/s/k.log r/s/t r/sm/q r/sm/x r/sm/z n/s/build/f r/s/t/a`, ` `)...), actual); diff != "" {
 		t.Fatalf("Incorrect ignoring:\n%s", diff)
 	}
 }

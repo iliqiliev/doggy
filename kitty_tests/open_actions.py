@@ -5,6 +5,7 @@
 import os
 from contextlib import contextmanager
 
+from kitty.constants import is_windows
 from kitty.utils import get_editor
 
 from .base import BaseTest
@@ -74,6 +75,18 @@ action two
         for criterion in ('protocol FILE', 'ext PY', 'file A.Py', 'path /TMP/*.py', 'mime TEXT/X-PYTHON'):
             self.ae(matches(criterion, 'file:///tmp/a.py#X'), ('X',), criterion)
             self.ae(matches(criterion, 'FILE:///TMP/A.PY#X'), ('X',), criterion)
+        if is_windows:
+            # Paths with drive letters are paths, not URLs with a one letter scheme
+            def paths(url, criterion='protocol file'):
+                acts = tuple(actions_for_url(url, f'{criterion}\naction launch $FILE_PATH $FILE\n'))
+                return acts[0].args if acts else None
+
+            self.ae(paths('C:\\dir 1\\a#b%20.txt'), ('C:\\dir 1\\a#b%20.txt', 'a#b%20.txt'))
+            self.ae(paths('c:/dir/a.py', 'ext py'), ('c:/dir/a.py', 'a.py'))
+            self.ae(paths('C:\\dir\\a.py', 'file a.py'), ('C:\\dir\\a.py', 'a.py'))
+            self.ae(paths('file:///C:/dir/a%20b.py', 'file a b.py'), ('C:/dir/a b.py', 'a b.py'))
+            self.ae(paths('/D:/dir/a.py'), ('D:/dir/a.py', 'a.py'))
+            self.assertIsNone(paths('x:y'))  # a URL with a one letter scheme
 
     def test_semicolon_in_url_path(self):
         from kitty.open_actions import KeyAction, actions_for_url

@@ -3,15 +3,15 @@
 
 
 import os
-import posixpath
 import shlex
+import sys
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from typing import Any, NamedTuple
 from urllib.parse import SplitResult, unquote, urlsplit
 
 from .conf.utils import KeyAction, to_cmdline_implementation
-from .constants import config_dir, config_dir_files_ignored
+from .constants import config_dir, config_dir_files_ignored, is_windows
 from .fast_data_types import get_options
 from .guess_mime_type import guess_type, mime_types_for_matching
 from .options.utils import ActionAlias, MapType, resolve_aliases_and_parse_actions
@@ -71,8 +71,12 @@ def parse(lines: Iterable[str]) -> Iterator[OpenAction]:
     if match_criteria and raw_actions:
         entries.append((tuple(match_criteria), tuple(raw_actions)))
 
+    editor = get_editor()
+    # shlex.join() quotes paths with backslashes, which Boss.launch() splits
+    # only when they contain spaces, so a program alone is not quoted
+    editor_cmd = editor[0] if is_windows and len(editor) == 1 else shlex.join(editor)
     with to_cmdline_implementation.filter_env_vars(
-        'URL', 'FILE_PATH', 'FILE', 'FRAGMENT', 'URL_PATH', 'NETLOC', EDITOR=shlex.join(get_editor()), SHELL=resolved_shell(get_options())[0]
+        'URL', 'FILE_PATH', 'FILE', 'FRAGMENT', 'URL_PATH', 'NETLOC', EDITOR=editor_cmd, SHELL=resolved_shell(get_options())[0]
     ):
         for mc, action_defns in entries:
             actions: list[KeyAction] = []
@@ -144,7 +148,7 @@ def url_matches_criterion(purl: 'SplitResult', url: str, unquoted_path: str, mc:
         import fnmatch
 
         try:
-            fname = posixpath.basename(unquoted_path)
+            fname = os.path.basename(unquoted_path)
         except Exception:
             return False
         try:
@@ -163,6 +167,17 @@ def url_matches_criteria(purl: 'SplitResult', url: str, unquoted_path: str, crit
     return True
 
 
+def windows_url_and_path(url: str, purl: SplitResult, path: str) -> tuple[SplitResult, str]:
+    import re
+
+    if len(purl.scheme) == 1 and url[1:2] == ':' and (url[2:3] == '\\' or (url[2:3] == '/' and url[3:4] != '/')):
+        # A path such as C:\dir\file or C:/dir/file, rather than a URL with the scheme c, such as c:///file
+        return SplitResult('', '', url, '', ''), url
+    if purl.scheme in ('', 'file') and re.match(r'/[a-zA-Z]:', path):
+        path = path[1:]  # /C:/dir/file is C:/dir/file
+    return purl, path
+
+
 def actions_for_url_from_list(url: str, actions: Iterable[OpenAction]) -> Iterator[KeyAction]:
     try:
         # urlparse() splits off everything after a semicolon in the last path component.
@@ -170,6 +185,8 @@ def actions_for_url_from_list(url: str, actions: Iterable[OpenAction]) -> Iterat
     except Exception:
         return
     path = unquote(purl.path)
+    if sys.platform == 'win32':
+        purl, path = windows_url_and_path(url, purl, path)
     up = purl.path
     netloc = unquote(purl.netloc) if purl.netloc else ''
     if purl.query:
@@ -182,7 +199,7 @@ def actions_for_url_from_list(url: str, actions: Iterable[OpenAction]) -> Iterat
         'URL': url,
         'FILE_PATH': path,
         'URL_PATH': up,
-        'FILE': posixpath.basename(path),
+        'FILE': os.path.basename(path),
         'FRAGMENT': frag,
         'NETLOC': netloc,
     }

@@ -112,10 +112,14 @@ raise SystemExit(p.wait())
                 # Not a child of this process, wait for it to clean up and exit
                 wait_for_exit(atexit_pid)
             self.assertFalse(os.listdir(self.tdir))
-            try:
-                os.waitpid(atexit_pid, 0)
-            except (ChildProcessError, OSError):
-                pass
+            # On Windows waitpid() takes a process handle, which it closes,
+            # not a pid, so it would close a handle of this process that has
+            # the same value as the pid, such as the one of shm
+            if not is_windows:
+                try:
+                    os.waitpid(atexit_pid, 0)
+                except (ChildProcessError, OSError):
+                    pass
             if is_windows:
                 # Shared memory exists there while a handle to it is open
                 shm.close()

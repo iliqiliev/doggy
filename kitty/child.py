@@ -960,16 +960,17 @@ class Child(BaseChild):
         # told that the terminal is ready on other platforms
         # The socket handle for remote control, see Boss.add_fd_based_remote_control()
         rc_handle = max(0, self.remote_control_fd)
-        if stdin is None:
-            pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, 0, rc_handle, self.inherit_cursor)
-        else:
+
+        def spawn(exe: str | None, argv: tuple[str, ...], stdin: Any) -> tuple[int, int]:
+            if stdin is None:
+                return fast_data_types.spawn_in_conpty(exe, cmd.cwd or None, argv, cmd.env, 80, 24, 0, rc_handle, self.inherit_cursor)
             import msvcrt
 
             stdin_read_fd, stdin_write_fd = os.pipe()
             try:
                 stdin_handle = msvcrt.get_osfhandle(stdin_read_fd)
                 os.set_handle_inheritable(stdin_handle, True)
-                pid, pty_fd = fast_data_types.spawn_in_conpty(cmd.exe, cmd.cwd or None, cmd.argv, cmd.env, 80, 24, stdin_handle, rc_handle, self.inherit_cursor)
+                ans = fast_data_types.spawn_in_conpty(exe, cmd.cwd or None, argv, cmd.env, 80, 24, stdin_handle, rc_handle, self.inherit_cursor)
             except BaseException:
                 os.close(stdin_write_fd)
                 raise
@@ -979,6 +980,23 @@ class Child(BaseChild):
                 fast_data_types.thread_write(stdin_write_fd, stdin)
             else:
                 stdin.start(stdin_write_fd)
+            return ans
+
+        try:
+            pid, pty_fd = spawn(cmd.exe, cmd.argv, stdin)
+        except OSError as err:
+            # Show the error in the window, as kitty does on other platforms,
+            # rather than failing to create the window, which makes kitty
+            # quit silently when it is the first one
+            import json
+
+            from .constants import kitten_exe
+
+            msg = json.dumps({'msg': str(err), 'tb': ''}).encode()
+            try:
+                pid, pty_fd = spawn(kitten_exe(), ('kitten', '__show_error__', '--title', 'Failed to launch child'), msg)
+            except OSError:
+                raise err from None
         self.pid = pid
         self.child_fd = pty_fd
         self.terminal_ready_fd = -1

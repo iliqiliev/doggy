@@ -5,11 +5,14 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import tempfile
+import unittest
 
 from kitty.constants import is_windows
 from kitty.constants import kitten_exe as kitten
+from kitty.constants import shell_integration_dir
 from kitty.session import SESSION_FILE_EXTENSIONS
 
 from .base import BaseTest
@@ -19,6 +22,47 @@ class TestCompletion(BaseTest):
     def test_completion(self):
         with tempfile.TemporaryDirectory() as tdir:
             completion(self, tdir)
+
+    @unittest.skipUnless(shutil.which('fish'), 'fish not installed')
+    def test_fish_completion_of_quoted_paths(self):
+        with tempfile.TemporaryDirectory() as tdir:
+            env = os.environ.copy()
+            env['PATH'] = os.path.dirname(kitten()) + os.pathsep + env['PATH']
+            env['HOME'] = env['KITTY_CONFIG_DIRECTORY'] = tdir
+            for d in (' s', 'a b', "it's", 'x$[1]'):
+                os.mkdir(os.path.join(tdir, d))
+                open(os.path.join(tdir, d, 'i.png'), 'w').close()
+            setup_script = os.path.join(tdir, 'setup.fish')
+            with open(setup_script, 'wb') as f:
+                f.write(subprocess.check_output([kitten(), '__complete__', 'setup', 'fish', 'kitten'], env=env))
+            # the installed completion files must be the same as the generated ones
+            for cmd in ('kitty', 'kitten', 'clone-in-kitty'):
+                with open(os.path.join(shell_integration_dir, 'fish', 'vendor_completions.d', f'{cmd}.fish')) as f:
+                    self.assertEqual(f.read(), subprocess.check_output([kitten(), '__complete__', 'setup', 'fish', cmd], env=env, text=True), cmd)
+            for word, expected in {
+                r'a\ ': 'a b/',
+                r'\ ': ' s/',
+                "' ": ' s/',
+                r'a\ b/': 'a b/i.png',
+                "'a b/": 'a b/i.png',
+                '"a b/': 'a b/i.png',
+                r'~/a\ b/': '~/a b/i.png',
+                "'~/a": '',
+                '"~/a': '',
+                r'\~/a': '',
+                r'it\'s/': "it's/i.png",
+                r'x\$\[1\]/': 'x$[1]/i.png',
+            }.items():
+                cmdline = f'kitten icat {word}'
+                cp = subprocess.run(
+                    ['fish', '--no-config', '-c', 'source $argv[1]; complete -C $argv[2]', setup_script, cmdline],
+                    env=env,
+                    cwd=tdir,
+                    stdout=subprocess.PIPE,
+                    check=True,
+                )
+                # only the newline, as names can start with a space
+                self.assertEqual(cp.stdout.decode().rstrip(), expected, f'Command line: {cmdline!r}')
 
 
 def get_all_words(result):

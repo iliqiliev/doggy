@@ -29,8 +29,8 @@ The programs are run in a *domain*, identified by its :ref:`address
 started when it is needed and exits once all the programs in it have ended. For
 other computers, see :ref:`domain_ssh`.
 
-To give domains short names and open them without quitting kitty, add the
-following to :file:`kitty.conf`:
+To give domains short names and have new windows/tabs open in the current
+domain, add the following to :file:`kitty.conf`:
 
 .. code-block:: conf
 
@@ -53,7 +53,8 @@ A terminal multiplexer is a terminal running inside your terminal. Everything
 your programs output is interpreted by it and then drawn again for the real
 terminal, so whatever it does not understand is lost or broken. With domains,
 kitty gets the output of your programs unmodified. The daemon only keeps track
-of what is on the screen, so that it can be restored later.
+of state so that it can be restored later, it does not re-interpret escape
+codes for the terminal.
 
 * **Everything works**: :doc:`images </graphics-protocol>`, :doc:`all keyboard
   shortcuts </keyboard-protocol>`, :doc:`text in different sizes
@@ -561,7 +562,7 @@ Show the domain of the active window in the tab bar, using
 
 .. code-block:: conf
 
-    tab_title_template "{title}{' @' + domain if domain else ''}"
+    tab_title_template "{title}{' @' + (domain or '')}"
 
 To :ref:`match <search_syntax>` the windows belonging to a domain, use
 :code:`domain:`, for example:

@@ -106,7 +106,7 @@ func (n node) ReadFile(name string) ([]byte, error) {
 		return nil, fs.ErrNotExist
 	}
 	p := &n
-	for x := range strings.SplitSeq(strings.Trim(name, string(os.PathSeparator)), string(os.PathSeparator)) {
+	for x := range strings.SplitSeq(strings.Trim(filepath.Clean(name), string(os.PathSeparator)), string(os.PathSeparator)) {
 		c, found := p.children[x]
 		if !found {
 			return nil, fs.ErrNotExist
@@ -162,10 +162,16 @@ func TestChooseFilesIgnore(t *testing.T) {
 				}},
 			}},
 		}},
+		"z": {name: "z", children: map[string]*node{
+			"5": {name: "5"}, "6": {name: "6"}, "7.png": {name: "7.png"},
+			"d":          {name: "d", children: map[string]*node{}},
+			".gitignore": {name: ".gitignore", data: "5\nd"},
+			".git":       {name: ".git", data: "gitdir: /elsewhere"},
+		}},
 	}}
-	r := func(respect_ignores bool, expected string) {
+	scan := func(respect_ignores bool, filter func(string) bool, expected string) {
 		ch := make(chan bool)
-		s := new_filesystem_scanner(string(os.PathSeparator), ch, nil)
+		s := new_filesystem_scanner(string(os.PathSeparator), ch, filter)
 		s.dir_reader = root.ReadDir
 		s.file_reader = root.ReadFile
 		s.global_gitignore = ignorefiles.NewGitignore()
@@ -189,8 +195,87 @@ func TestChooseFilesIgnore(t *testing.T) {
 			t.Fatalf("Incorrect ignoring:\n%s", diff)
 		}
 	}
-	r(true, `x y b c.png x/s x/1 x/2 y/s y/3 y/4 y/5 x/s/m y/s/6`)
-	r(false, `x y a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
+	r := func(respect_ignores bool, expected string) { scan(respect_ignores, nil, expected) }
+	r(true, `x y z b c.png x/s x/1 x/2 y/s y/3 y/4 y/5 z/6 x/s/m y/s/6`)
+	r(false, `x y z a b c.png x/s x/1 x/2 x/3 y/s y/3 y/4 y/5 z/d z/5 z/6 z/7.png x/s/m x/s/n y/s/3 y/s/4 y/s/5 y/s/6`)
+	// in directories only mode files are filtered out, but .git files must still be noticed
+	dirs_only := func(string) bool { return false }
+	scan(true, dirs_only, `x y z x/s y/s`)
+	scan(false, dirs_only, `x y z x/s y/s z/d`)
+}
+
+// build a tree from a map of file paths to file contents
+func tree_from_files(files map[string]string) node {
+	root := node{name: string(os.PathSeparator), children: map[string]*node{}}
+	for path, data := range files {
+		p := &root
+		for part := range strings.SplitSeq(path, "/") {
+			if p.children == nil {
+				p.children = map[string]*node{}
+			}
+			if p.children[part] == nil {
+				p.children[part] = &node{name: part}
+			}
+			p = p.children[part]
+		}
+		p.data = data
+	}
+	return root
+}
+
+//kitty:race
+func TestChooseFilesGitRepos(t *testing.T) {
+	root := tree_from_files(map[string]string{
+		// a repository with a submodule
+		"r/.git/info/exclude":            "x",
+		"r/.git/modules/sm/info/exclude": "y",
+		"r/.git/worktrees/w/commondir":   "../..\n",
+		"r/sm/.git":                      "gitdir: ../.git/modules/sm\n",
+		"r/sm/x":                         "",
+		"r/sm/y":                         "",
+		"r/sm/z":                         "",
+		"r/x":                            "",
+		"r/.gitignore":                   "q",
+		"r/.ignore":                      "i",
+		"r/q":                            "",
+		"r/sm/q":                         "",
+		"r/sm/i":                         "",
+		// .gitignore files in sub directories of a repository
+		"r/s/.gitignore": "n\n/a",
+		"r/s/a":          "",
+		"r/s/n":          "",
+		"r/s/t/a":        "",
+		"r/s/t/n":        "",
+		// negations override the rules of parent directories
+		"n/.git/info/exclude": "",
+		"n/.gitignore":        "build\n*.log",
+		"n/s/.gitignore":      "!build/\n!k.log",
+		"n/s/build/f":         "",
+		"n/s/k.log":           "",
+		"n/s/o.log":           "",
+		// which are not used outside of repositories
+		"p/.gitignore": "n",
+		"p/n":          "",
+		// a worktree of that repository
+		"w/.git": "gitdir: /r/.git/worktrees/w\n",
+		"w/x":    "",
+		"w/y":    "",
+	})
+	ch := make(chan bool)
+	s := new_filesystem_scanner("/", ch, nil)
+	s.dir_reader = root.ReadDir
+	s.file_reader = root.ReadFile
+	s.Start()
+	for range ch {
+	}
+	if s.err != nil {
+		t.Fatal(s.err)
+	}
+	actual := utils.Map(func(x ResultItem) string { return x.text }, s.Batch(&CollectionIndex{}))
+	// batches are in breadth first order with the entries of each directory sorted
+	if diff := cmp.Diff(strings.Split(`n p r w n/s p/n r/s r/sm w/y n/s/build n/s/k.log r/s/t r/sm/q r/sm/x r/sm/z n/s/build/f r/s/t/a`, ` `), actual); diff != "" {
+		t.Fatalf("Incorrect ignoring:\n%s", diff)
+	}
 }
 
 //kitty:race

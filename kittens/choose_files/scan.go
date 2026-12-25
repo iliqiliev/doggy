@@ -33,6 +33,7 @@ func (c CombinedScore) String() string {
 type ignore_file_with_prefix struct {
 	impl   ignorefiles.IgnoreFile
 	prefix string
+	is_git bool // the rules come from git and so apply only to their own repository
 }
 
 func (i *ignore_file_with_prefix) is_ignored(name string, ftype fs.FileMode) (ans bool, was_match bool) {
@@ -44,6 +45,7 @@ func (i *ignore_file_with_prefix) is_ignored(name string, ftype fs.FileMode) (an
 type ResultItem struct {
 	text         string
 	ftype        fs.FileMode
+	in_git_tree  bool  // the directory containing this item is in a git working tree
 	positions    []int // may be nil
 	score        CombinedScore
 	ignore_files []ignore_file_with_prefix
@@ -236,6 +238,39 @@ func as_lower(s string, output []byte) int {
 
 func accept_all(filename string) bool { return true }
 
+// The path to the info/exclude file of the repository whose working tree is at
+// dir. In worktrees and submodules .git is a file that points to the git
+// directory and worktrees additionally share the info directory of the main
+// repository. The paths are not cleaned as that would resolve .. incorrectly in
+// the presence of symlinks.
+func (fss *FileSystemScanner) git_exclude_path(dir, dot_git string, is_file bool) (string, bool) {
+	git_dir := dir + dot_git
+	if is_file {
+		read_path := func(path, prefix, relative_to string) (string, bool) {
+			data, err := fss.file_reader(path)
+			if err != nil {
+				return "", false
+			}
+			ans, found := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
+			if !found || ans == "" {
+				return "", false
+			}
+			if !filepath.IsAbs(ans) {
+				ans = relative_to + string(os.PathSeparator) + ans
+			}
+			return ans, true
+		}
+		var found bool
+		if git_dir, found = read_path(git_dir, "gitdir: ", strings.TrimSuffix(dir, string(os.PathSeparator))); !found {
+			return "", false
+		}
+		if common_dir, found := read_path(git_dir+string(os.PathSeparator)+"commondir", "", git_dir); found {
+			git_dir = common_dir
+		}
+	}
+	return git_dir + string(os.PathSeparator) + filepath.Join("info", "exclude"), true
+}
+
 func (fss *FileSystemScanner) worker() {
 	defer func() {
 		fss.lock()
@@ -255,6 +290,7 @@ func (fss *FileSystemScanner) worker() {
 	}
 	dir := root_dir
 	var ignore_files []ignore_file_with_prefix
+	in_git_tree := false
 	base := ""
 	pos := &CollectionIndex{}
 	var arena []sortable_dir_entry
@@ -290,7 +326,7 @@ func (fss *FileSystemScanner) worker() {
 		sortable = sortable[:0]
 		ignoreable = ignoreable[:0]
 		ignore_files_copied := false
-		add_ignore_file_from_impl := func(impl ignorefiles.IgnoreFile) {
+		add_ignore_file_from_impl := func(impl ignorefiles.IgnoreFile, is_git bool) {
 			// we want ignore_files to be a copy as we dont want to
 			// change the underlying array of ignore_files as it is
 			// referenced by multiple ResultItems
@@ -300,13 +336,13 @@ func (fss *FileSystemScanner) worker() {
 				copy(n, ignore_files)
 				ignore_files = n
 			}
-			ignore_files = append(ignore_files, ignore_file_with_prefix{impl: impl})
+			ignore_files = append(ignore_files, ignore_file_with_prefix{impl: impl, is_git: is_git})
 		}
-		add_ignore_file := func(name string) {
-			if data, rerr := fss.file_reader(dir + name); rerr == nil {
+		add_ignore_file := func(path string, is_git bool) {
+			if data, rerr := fss.file_reader(path); rerr == nil {
 				impl := ignorefiles.NewGitignore()
 				if rerr = impl.LoadString(utils.UnsafeBytesToString(data)); rerr == nil && impl.Len() > 0 {
-					add_ignore_file_from_impl(impl)
+					add_ignore_file_from_impl(impl, is_git)
 				}
 			}
 		}
@@ -319,6 +355,7 @@ func (fss *FileSystemScanner) worker() {
 			return
 		}
 		has_git_ignore, has_dot_git, has_dot_ignore := false, false, false
+		dot_git_is_file := false
 		sort_order := 1
 		for i, e := range entries {
 			name := e.Name()
@@ -334,6 +371,8 @@ func (fss *FileSystemScanner) worker() {
 					has_dot_ignore = true
 				case ".gitignore":
 					has_git_ignore = true
+				case dot_git: // a file in git worktrees and submodules
+					has_dot_git, dot_git_is_file = true, true
 				}
 				if !fss.filter_func(name) {
 					continue
@@ -369,19 +408,25 @@ func (fss *FileSystemScanner) worker() {
 		}
 		if fss.respect_ignores {
 			if is_root && fss.global_ignore.Len() > 0 {
-				add_ignore_file_from_impl(fss.global_ignore)
+				add_ignore_file_from_impl(fss.global_ignore, false)
 			}
 			if has_dot_git {
+				in_git_tree = true
+				// git rules of an enclosing repository do not apply inside this one
+				ignore_files = utils.Filter(ignore_files, func(f ignore_file_with_prefix) bool { return !f.is_git })
 				if fss.global_gitignore.Len() > 0 {
-					add_ignore_file_from_impl(fss.global_gitignore)
+					add_ignore_file_from_impl(fss.global_gitignore, true)
 				}
-				add_ignore_file(filepath.Join(dot_git, "info", "exclude"))
-				if has_git_ignore {
-					add_ignore_file(".gitignore")
+				if path, found := fss.git_exclude_path(dir, dot_git, dot_git_is_file); found {
+					add_ignore_file(path, true)
 				}
 			}
+			// .gitignore files apply anywhere inside a working tree
+			if in_git_tree && has_git_ignore {
+				add_ignore_file(dir+".gitignore", true)
+			}
 			if has_dot_ignore {
-				add_ignore_file(".ignore")
+				add_ignore_file(dir+".ignore", false)
 			}
 		}
 		final_entries := sortable
@@ -402,6 +447,7 @@ func (fss *FileSystemScanner) worker() {
 			i.text = base + e.name
 			i.score.Set_index(idx)
 			i.ignore_files = ignore_files
+			i.in_git_tree = in_git_tree
 			idx++
 		}
 		listeners := fss.listeners
@@ -413,7 +459,8 @@ func (fss *FileSystemScanner) worker() {
 			}
 		}
 		ignore_files = nil
-		if relpath, ignf := fss.collection.NextDir(pos); relpath != "" {
+		if relpath, ignf, in_tree := fss.collection.NextDir(pos); relpath != "" {
+			in_git_tree = in_tree
 			base = relpath + string(os.PathSeparator)
 			// The scan is breadth first, so all remaining directories are at least this deep.
 			if fss.max_depth > 0 && uint64(strings.Count(base, string(os.PathSeparator))) >= fss.max_depth {
@@ -423,7 +470,8 @@ func (fss *FileSystemScanner) worker() {
 			if len(ignf) != 0 {
 				name := filepath.Base(relpath) + string(os.PathSeparator)
 				ignore_files = utils.Map(func(ignore_file ignore_file_with_prefix) ignore_file_with_prefix {
-					return ignore_file_with_prefix{impl: ignore_file.impl, prefix: ignore_file.prefix + name}
+					ignore_file.prefix += name
+					return ignore_file
 				}, ignf)
 			}
 		} else {

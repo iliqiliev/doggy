@@ -91,10 +91,13 @@ and also at runtime via the clickable link to the right of the search input.
 Similarly, the kitten respects both :file:`.gitignore` and :file:`.ignore`
 files, by default. This can also be changed both :opt:`in configuration
 <kitten-choose_files.respect_ignores>` or at runtime. Note that
-:file:`.gitignore` files are only respected if there is also a :file:`.git`
-directory present. The kitten also supports the global :file:`.gitignore` file,
-though it applies only inside git working trees. You can specify :opt:`global ignore
-patterns <kitten-choose_files.ignore>`, that apply everywhere in :file:`choose-files.conf`.
+:file:`.gitignore` files are only respected inside git working trees, that is, in
+and below a directory that contains a :file:`.git` directory or file. The kitten
+also supports the global :file:`.gitignore` file, which likewise applies only
+inside git working trees. As with git, the rules of a repository do not apply
+inside other repositories nested in it, such as submodules, though the rules in
+:file:`.ignore` files do. You can specify :opt:`global ignore patterns <kitten-choose_files.ignore>`, that
+apply everywhere in :file:`choose-files.conf`.
 
 
 Selecting non-existent files (save file names)

@@ -261,6 +261,9 @@ Detailed list of changes
   listen on all network interfaces; programs could hang kitty using shared
   memory images or spoof their name in the clipboard permission dialog
 
+- X11: Fix startup hanging when a window opens on a hidden workspace
+  while unrelated X11 events keep arriving (:pull:`11229`)
+
 - Window state: :opt:`remember_window_size` now also remembers fullscreen and
   :option:`kitty --start-as`:code:`=normal` overrides it. Fix various problems
   with restoring the size, position and fullscreen state of OS windows on macOS
@@ -321,6 +324,19 @@ Detailed list of changes
   integration problems with multi-line prompts and cloning, and environment and
   working directory settings for background processes (:pull:`11004`,
   :pull:`11194`, :pull:`11206`)
+
+- :ac:`save_as_session`: Document that with ``--use-foreground-process``, output
+  from a running program can change which command is saved
+
+- fish completion: Fix files not being completed when the word being completed
+  contains quotes or backslashes, for example, inside a directory with a space
+  in its name (:pull:`11230`)
+
+- choose-files kitten: Make the handling of ignore files match git more closely.
+  Respect :file:`.gitignore` and :file:`info/exclude` files in git worktrees and
+  submodules and :file:`.gitignore` files in sub directories, do not apply the
+  rules of a repository inside repositories nested in it, and allow negated
+  patterns to override the rules from other ignore files (:pull:`11231`)
 
 
 0.51.1 [2026-11-23]

@@ -10,9 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
-from kitty.constants import is_windows
+from kitty.constants import is_windows, shell_integration_dir
 from kitty.constants import kitten_exe as kitten
-from kitty.constants import shell_integration_dir
 from kitty.session import SESSION_FILE_EXTENSIONS
 
 from .base import BaseTest

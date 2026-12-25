@@ -13,8 +13,9 @@
 #   lib/kitty/               kitty's Python code, modules, ConPTY, Mesa and shaders
 #   etc/fonts/               the configuration of fontconfig, found from its DLL
 #
-# Then compiles the shaders by running kitty.exe in Wine, unless --skip-shaders
-# is given, and zips the bundle into build/windows/kitty.zip. Run it after
+# Then compiles the shaders and the Python code by running kitty.exe in Wine,
+# unless --skip-shaders is given, and zips the bundle into
+# build/windows/kitty.zip. Run it after
 # make -C windows fast_data_types modules launcher slangc, and for kitten,
 # go-code and kitten, which needs the bundle to generate its Go code
 
@@ -122,6 +123,7 @@ def main() -> None:
     print(f'Put kitty, with {num} DLLs, into {dest}')
     if not skip_shaders:
         compile_shaders(libdir)
+        compile_python(libdir)
     zip_bundle()
 
 
@@ -144,6 +146,41 @@ def compile_shaders(libdir: str) -> None:
         os.path.join(libdir, 'shaders'),
     ]
     subprocess.check_call(cmd, cwd=src, env=env)
+
+
+# Run by the Python of the bundle, so that the bytecode is for its version, and
+# with optimization level 2, as the launcher uses it
+COMPILE_PYTHON = """
+import compileall, py_compile, sys
+stdlib, stdlib_name, *kitty_dirs = sys.argv[1:]
+ok = compileall.compile_dir(
+    stdlib, ddir=stdlib_name, quiet=1, legacy=True, optimize=2, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+for x in kitty_dirs:
+    ok = compileall.compile_dir(x, quiet=1, force=True, optimize=2, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH) and ok
+raise SystemExit(0 if ok else 'Compiling the Python code failed')
+"""
+
+
+def compile_python(libdir: str) -> None:
+    # Otherwise Python compiles the modules at the first start after every
+    # install or update. Like the builds of upstream, which freeze it, the
+    # standard library is only bytecode. kitty's code keeps its sources, for
+    # readable tracebacks, and its bytecode is checked against them, since the
+    # modification times of files in zips are only accurate to two seconds.
+    def wine_path(path: str) -> str:
+        return 'Z:' + path.replace('/', '\\')
+
+    stdlib = os.path.join(dest, 'lib', f'python{PYVER}')
+    cmd = ['wine', os.path.join(dest, 'bin', 'kitty.exe'), '+runpy', COMPILE_PYTHON, wine_path(stdlib), f'python{PYVER}']
+    cmd += [wine_path(os.path.join(libdir, x)) for x in ('kitty', 'kittens')]
+    subprocess.check_call(cmd, env=dict(os.environ, WINEDEBUG='-all'))
+    num = 0
+    for root, dirs, files in os.walk(stdlib):
+        for f in files:
+            if f.endswith('.py') and f + 'c' in files:
+                os.remove(os.path.join(root, f))
+                num += 1
+    print(f'Compiled the Python code, {num} modules of the standard library are now only bytecode')
 
 
 def zip_bundle() -> None:

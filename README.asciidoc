@@ -13,8 +13,8 @@ scoop bucket add iliya https://github.com/iliqiliev/iliya-bucket
 scoop install iliya/doggy
 ....
 
-Or get a zip from the https://github.com/iliqiliev/doggy/releases[releases],
-unzip it and run `kitty\bin\kitty.exe`. The code is on the `windows` branch.
+Or get the `.tar.xz` from the https://github.com/iliqiliev/doggy/releases[releases],
+unpack it, Windows 11 opens it in Explorer, and run `kitty\bin\kitty.exe`. The code is on the `windows` branch.
 
 Working on Windows:
 

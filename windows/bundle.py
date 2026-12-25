@@ -14,18 +14,19 @@
 #   etc/fonts/               the configuration of fontconfig, found from its DLL
 #
 # Then compiles the shaders and the Python code by running kitty.exe in Wine,
-# unless --skip-shaders is given, and zips the bundle into
-# build/windows/kitty.zip. Run it after
+# unless --skip-shaders is given, and packs the bundle into
+# build/windows/kitty.tar.xz. Run it after
 # make -C windows fast_data_types modules launcher slangc, and for kitten,
 # go-code and kitten, which needs the bundle to generate its Go code
 
 import glob
+import lzma
 import os
 import runpy
 import shutil
 import subprocess
 import sys
-import zipfile
+import tarfile
 
 src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 build = os.path.join(src, 'build', 'windows')
@@ -35,7 +36,10 @@ pe_imports = runpy.run_path(os.path.join(src, 'windows', 'fetch-deps.py'), run_n
 # The version of Python in the sysroot
 PYVER = os.path.basename(glob.glob(os.path.join(sysroot, 'lib', 'python3.*'))[0])[len('python') :]
 # The parts of the standard library kitty does not need
-STDLIB_SKIP = {'test', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'lib2to3', '__pycache__', 'site-packages', 'config-' + PYVER}
+STDLIB_SKIP = {'test', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'lib2to3', 'curses', 'sqlite3', '__pycache__', 'site-packages', 'config-' + PYVER}
+# The start of the names of its extension modules that kitty does not need, the
+# tests of Python, Tk, curses and SQLite
+DYNLOAD_SKIP = '_test', '_ctypes_test', '_xxtestfuzz', 'xxlimited', 'xxsubtype', '_tkinter', '_curses', '_sqlite3'
 SLANG_DLLS = 'slang-compiler.dll', 'slang-glslang.dll', 'slang-glsl-module.dll'
 
 
@@ -103,10 +107,20 @@ def main() -> None:
         print('kitten.exe was not built, the features of kitty that need it are not available', file=sys.stderr)
     # Python
     pydir = os.path.join(sysroot, 'lib', f'python{PYVER}')
-    shutil.copytree(pydir, os.path.join(dest, 'lib', f'python{PYVER}'), ignore=lambda parent, entries: [x for x in entries if x in STDLIB_SKIP])
-    os.makedirs(os.path.join(dest, 'lib', f'python{PYVER}', 'site-packages'))
-    extensions = glob.glob(os.path.join(pydir, 'lib-dynload', '*.pyd'))
+
+    def stdlib_skip(parent: str, entries: list[str]) -> list[str]:
+        is_dynload = os.path.basename(parent) == 'lib-dynload'
+        return [x for x in entries if x in STDLIB_SKIP or (is_dynload and x.startswith(DYNLOAD_SKIP))]
+
+    stdlib = os.path.join(dest, 'lib', f'python{PYVER}')
+    shutil.copytree(pydir, stdlib, ignore=stdlib_skip)
+    os.makedirs(os.path.join(stdlib, 'site-packages'))
+    extensions = glob.glob(os.path.join(stdlib, 'lib-dynload', '*.pyd'))
     num = copy_dll_dependencies(modules + exes + extensions, bindir)
+    # Without the debug information of the binaries built here, the others
+    # were built without it
+    ours = [os.path.join(bindir, os.path.basename(x)) for x in exes] + [os.path.join(libdir, os.path.relpath(x, build)) for x in modules]
+    subprocess.check_call([os.environ.get('STRIP', 'x86_64-w64-mingw32-strip'), '--strip-unneeded'] + ours)
     # fontconfig
     shutil.copytree(os.path.join(sysroot, 'etc', 'fonts'), os.path.join(dest, 'etc', 'fonts'))
     # The cache of fontconfig in the XDG cache directory, as kitty's own cache,
@@ -124,7 +138,7 @@ def main() -> None:
     if not skip_shaders:
         compile_shaders(libdir)
         compile_python(libdir)
-    zip_bundle()
+    pack_bundle()
 
 
 def compile_shaders(libdir: str) -> None:
@@ -183,16 +197,24 @@ def compile_python(libdir: str) -> None:
     print(f'Compiled the Python code, {num} modules of the standard library are now only bytecode')
 
 
-def zip_bundle() -> None:
-    path = os.path.join(build, 'kitty.zip')
-    with zipfile.ZipFile(path + '.part', 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for root, dirs, files in os.walk(dest):
-            dirs.sort()
-            for f in sorted(files):
-                q = os.path.join(root, f)
-                zf.write(q, os.path.relpath(q, os.path.dirname(dest)))
+def pack_bundle() -> None:
+    # Windows 11 unpacks .tar.xz itself, in Explorer and with tar. The x86
+    # filter makes the code in the executables compress a third better, and
+    # the dictionary is large enough for the DLLs, as is the memory needed to
+    # unpack it.
+    path = os.path.join(build, 'kitty.tar.xz')
+    filters = [{'id': lzma.FILTER_X86}, {'id': lzma.FILTER_LZMA2, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 128 * 1024 * 1024}]
+
+    def anonymous(info: tarfile.TarInfo) -> tarfile.TarInfo:
+        info.uid = info.gid = 0
+        info.uname = info.gname = ''
+        return info
+
+    with lzma.open(path + '.part', 'w', format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=filters) as f:
+        with tarfile.open(fileobj=f, mode='w|', format=tarfile.PAX_FORMAT) as tf:
+            tf.add(dest, arcname=os.path.basename(dest), filter=anonymous)
     os.replace(path + '.part', path)
-    print(f'Zipped it into {path}, {os.path.getsize(path) / 1e6:.0f} MB')
+    print(f'Packed it into {path}, {os.path.getsize(path) / 1e6:.0f} MB')
 
 
 if __name__ == '__main__':

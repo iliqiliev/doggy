@@ -1,7 +1,7 @@
 name: Windows
 # Cross compiles kitty for Windows with MinGW-w64, as described in windows/Makefile and
 # windows/bundle.py and runs the tests of kitty on Windows with it. Tags
-# windows-v<version of kitty>-<N> publish the zip as the releases of doggy, the Nth based on
+# windows-v<version of kitty>-<N> publish the .tar.xz as the releases of doggy, the Nth based on
 # that version of kitty, which the Scoop manifest in iliqiliev/iliya-bucket installs.
 on:
     push:
@@ -91,14 +91,14 @@ jobs:
                 else
                     name="doggy-${version}-windows-x64-$(git rev-parse --short HEAD)"
                 fi
-                mv build/windows/kitty.zip "build/windows/$name.zip"
-                echo "ZIP_NAME=$name" >> "$GITHUB_ENV"
+                mv build/windows/kitty.tar.xz "build/windows/$name.tar.xz"
+                echo "BUNDLE_NAME=$name" >> "$GITHUB_ENV"
 
-          - name: Upload the zip
+          - name: Upload the bundle
             uses: actions/upload-artifact@v7.0.2
             with:
-              name: ${{ env.ZIP_NAME }}
-              path: build/windows/${{ env.ZIP_NAME }}.zip
+              name: ${{ env.BUNDLE_NAME }}
+              path: build/windows/${{ env.BUNDLE_NAME }}.tar.xz
               compression-level: 0
               if-no-files-found: error
 
@@ -118,7 +118,7 @@ jobs:
         needs: build
         runs-on: windows-latest
         steps:
-          - name: Download the zip
+          - name: Download the bundle
             uses: actions/download-artifact@v8.0.2
             with:
               pattern: doggy-*
@@ -127,7 +127,10 @@ jobs:
 
           - name: Unpack it
             shell: pwsh
-            run: Expand-Archive -Path (Get-ChildItem dist\*.zip).FullName -DestinationPath .
+            # The tar of Windows, as users unpack it, not the GNU tar of Git
+            run: |
+                C:\Windows\System32\tar.exe -xf (Get-ChildItem dist\*.tar.xz).FullName
+                if ($LASTEXITCODE) { throw "Unpacking the bundle failed" }
 
           - name: Run kitty and kitten
             shell: pwsh
@@ -223,7 +226,7 @@ jobs:
             GH_TOKEN: ${{ github.token }}
             GH_REPO: ${{ github.repository }}
         steps:
-          - name: Download the zip
+          - name: Download the bundle
             uses: actions/download-artifact@v8.0.2
             with:
               pattern: doggy-*
@@ -239,9 +242,9 @@ jobs:
                     gh api "repos/$GH_REPO/git/tags/$obj" --jq .message | tail -n +2 | sed '/./,$!d' > notes.md
                 fi
                 [ -s notes.md ] && printf '\n' >> notes.md
-                printf 'Unzip and run `kitty\\bin\\kitty.exe`, or install it with Scoop:\n\n```\nscoop bucket add iliya https://github.com/iliqiliev/iliya-bucket\nscoop install iliya/doggy\n```\n' >> notes.md
+                printf 'Unpack it, Windows 11 opens .tar.xz in Explorer, and run `kitty\\bin\\kitty.exe`, or install it with Scoop:\n\n```\nscoop bucket add iliya https://github.com/iliqiliev/iliya-bucket\nscoop install iliya/doggy\n```\n' >> notes.md
                 if gh release view "$tag" > /dev/null 2>&1; then
-                    # A rerun replaces the old zips, the tag stays where it was pushed
+                    # A rerun replaces the old assets, the tag stays where it was pushed
                     while read -r asset; do
                         [ -n "$asset" ] && gh release delete-asset "$tag" "$asset" --yes
                     done < <(gh release view "$tag" --json assets --jq '.assets[].name')
@@ -249,4 +252,4 @@ jobs:
                 else
                     gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file notes.md
                 fi
-                gh release upload "$tag" dist/*.zip --clobber
+                gh release upload "$tag" dist/*.tar.xz --clobber

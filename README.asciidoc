@@ -1,11 +1,16 @@
 == Fork
 
-doggy is a fork of kitty that ports it to Windows. It is a `slop` port,
-written mostly by an AI coding agent, so expect no guarantees, and please
-don't report its bugs upstream. The programs keep the kitty names (`kitty.exe`,
-`kitten.exe`, `~/.config/kitty`, `TERM=xterm-kitty`), so programs that support
-kitty work with it. It needs 64-bit Windows 11.
+doggy is a fork of kitty that ports it to Windows 11.
 
+It is a `slop` port,
+written mostly by an AI coding agent, so expect no guarantees, and please
+don't report its bugs upstream.
+
+The programs keep the kitty names (`kitty.exe`,
+`kitten.exe`, `~/.config/kitty`, `TERM=xterm-kitty`), so programs that support
+kitty work with it.
+
+=== Installation
 Install it with https://scoop.sh[Scoop]:
 
 ....
@@ -14,8 +19,9 @@ scoop install iliya/doggy
 ....
 
 Or get the `.tar.xz` from the https://github.com/iliqiliev/doggy/releases[releases],
-unpack it, Windows 11 opens it in Explorer, and run `kitty\bin\kitty.exe`. The code is on the `windows` branch.
+unpack it and run `kitty\bin\kitty.exe`.
 
+=== Working Features
 Working on Windows:
 
 * [x] Tabs, splits, layouts and several OS windows

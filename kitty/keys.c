@@ -265,13 +265,21 @@ console_char_for_key(const GLFWkeyevent *ev) {
         case VK_ESCAPE_: return 0x1b;
     }
     if (ctrl && !alt) {
-        if ('a' <= ev->key && ev->key <= 'z') return ev->key - 'a' + 1;
+        // Windows takes the control characters of letters from the key code, which
+        // is the same on layouts with other letters, so Ctrl+С on Russian is ^C too
+        if ('A' <= ev->native_key && ev->native_key <= 'Z') return ev->native_key - 'A' + 1;
         switch (ev->key) {
             case '[': return 0x1b;
             case '\\': return 0x1c;
             case ']': return 0x1d;
             case ' ': return 0;
         }
+    }
+    // With only Alt, the character the key types, as from WM_SYSCHAR
+    if (alt && !ctrl && !(ev->mods & GLFW_MOD_SUPER) && (ev->key < GLFW_FKEY_FIRST || ev->key > GLFW_FKEY_LAST)) {
+        const uint32_t ch = (ev->mods & GLFW_MOD_SHIFT) && ev->shifted_key ? ev->shifted_key : ev->key;
+        // a single UTF-16 unit, which every key of a layout types
+        if (ch >= 32 && ch != 127 && ch < 0x10000) return ch;
     }
     return 0;
 }

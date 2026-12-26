@@ -58,6 +58,10 @@ NERD_FONT = 'SymbolsNerdFontMono-Regular.ttf'
 MESA_VERSION = '26.3.3'
 MESA_SHA256 = '36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025'
 MESA_URL = f'https://archive.mesa3d.org/mesa-{MESA_VERSION}.tar.xz'
+# Changes to the source of Mesa, as (file, old text, new text). The NIR of each
+# shader that llvmpipe keeps has a slab for each size of object, mostly empty
+# when they are 32 KB: with 4 KB slabs kitty uses 57 MB less memory.
+MESA_PATCHES = (('src/util/ralloc.c', '#define SLAB_SIZE (32 * 1024)', '#define SLAB_SIZE (4 * 1024)'),)
 # The MSYS2 packages with the static libraries Mesa is linked with, LLVM needs zlib and zstd
 MESA_LIBS = 'llvm', 'zlib', 'zstd'
 # Compiler runtime packages: the runtime DLLs are needed, the compiler is not
@@ -235,7 +239,9 @@ def install_mesa(db: dict[str, dict[str, list[str]]]) -> None:
     dest = os.path.join(base, 'mesa')
     packages = {PREFIX + x: db[PREFIX + x] for x in MESA_LIBS}
     llvm_version = packages[PREFIX + 'llvm']['VERSION'][0]
-    built = os.path.join(cache, f'mesa-{MESA_VERSION}-llvm-{llvm_version}.zip')
+    # So that the build is redone when how Mesa is built changes
+    how = hashlib.sha256(repr((MESA_PATCHES, MESA_OPTIONS)).encode()).hexdigest()[:8]
+    built = os.path.join(cache, f'mesa-{MESA_VERSION}-llvm-{llvm_version}-{how}.zip')
     if not os.path.exists(built):
         build_mesa(packages, built)
     shutil.rmtree(dest, ignore_errors=True)
@@ -253,6 +259,13 @@ def build_mesa(packages: dict[str, dict[str, list[str]]], built: str) -> None:
     os.makedirs(source)
     path = cached_download(MESA_URL, f'mesa-{MESA_VERSION}.tar.xz', MESA_SHA256)
     subprocess.check_call(['tar', '-xf', path, '-C', source, '--strip-components=1'])
+    for name, old, new in MESA_PATCHES:
+        with open(os.path.join(source, name)) as f:
+            text = f.read()
+        if text.count(old) != 1:
+            raise SystemExit(f'Cannot patch {name} of Mesa, it does not contain exactly once: {old}')
+        with open(os.path.join(source, name), 'w') as f:
+            f.write(text.replace(old, new))
     libdir = os.path.join(libs, 'lib')
     archives = sorted(os.path.join(libdir, x) for x in os.listdir(libdir) if x.startswith('libLLVM') and x.endswith('.a') and not x.endswith('.dll.a'))
     system_libs = 'z zstd psapi shell32 ole32 uuid advapi32 ws2_32 ntdll version'.split()

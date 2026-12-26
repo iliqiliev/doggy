@@ -242,7 +242,20 @@ jobs:
                     gh api "repos/$GH_REPO/git/tags/$obj" --jq .message | tail -n +2 | sed '/./,$!d' > notes.md
                 fi
                 [ -s notes.md ] && printf '\n' >> notes.md
-                printf 'Unpack it, Windows 11 opens .tar.xz in Explorer, and run `kitty\\bin\\kitty.exe`, or install it with Scoop:\n\n```\nscoop bucket add iliya https://github.com/iliqiliev/iliya-bucket\nscoop install iliya/doggy\n```\n' >> notes.md
+                cat >> notes.md <<'EOF'
+                Unpack it and run `kitty\bin\kitty.exe`, or install it with Scoop:
+
+                ```ps1
+                scoop bucket add 'iliya' 'https://github.com/iliqiliev/iliya-bucket'
+                scoop install 'iliya/doggy'
+                ```
+                EOF
+                # The changes since the release before this one
+                prev=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/windows-v" --jq '.[].ref | ltrimstr("refs/tags/")' |
+                    { cat; echo "$tag"; } | sort -uV | grep -B1 -xF "$tag" | grep -vxF "$tag" || true)
+                if [ -n "$prev" ]; then
+                    printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' "$GH_REPO" "$prev" "$tag" >> notes.md
+                fi
                 if gh release view "$tag" > /dev/null 2>&1; then
                     # A rerun replaces the old assets, the tag stays where it was pushed
                     while read -r asset; do

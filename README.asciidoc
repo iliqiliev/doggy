@@ -34,6 +34,7 @@ Working on Windows:
 * [x] Copy and paste with the clipboard of Windows
 * [x] Drag and drop of files and text, both ways
 * [x] Notifications
+* [x] The progress of programs (OSC 9;4) in the taskbar buttons
 * [x] Software rendering on machines without OpenGL 3.1
 
 Not working on Windows:
@@ -42,7 +43,7 @@ Not working on Windows:
 * [ ] The desktop UI kitten (it needs freedesktop portals)
 * [ ] Domains and `kitten domain` (they pass file descriptors over UNIX sockets)
 * [ ] Shared connections in the ssh kitten (Windows OpenSSH has no ControlMaster)
-* [ ] An installer of its own (there are Scoop and zips) and code signing
+* [ ] An installer of its own (there are Scoop and the `.tar.xz`) and code signing
 
 '''
 

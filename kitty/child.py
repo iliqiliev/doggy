@@ -956,12 +956,13 @@ class Child(BaseChild):
         self.forked = True
         cmd = self.prepare_command()
         stdin, self.stdin = self.stdin, None
-        # The size is set when the window is laid out, before the child is
-        # told that the terminal is ready on other platforms
         # The socket handle for remote control, see Boss.add_fd_based_remote_control()
         rc_handle = max(0, self.remote_control_fd)
 
         def spawn(exe: str | None, argv: tuple[str, ...], stdin: Any) -> tuple[int, int]:
+            # ConPTY starts at 80x24, the size is set when the window is laid
+            # out, before the child is told that the terminal is ready on
+            # other platforms
             if stdin is None:
                 return fast_data_types.spawn_in_conpty(exe, cmd.cwd or None, argv, cmd.env, 80, 24, 0, rc_handle, self.inherit_cursor)
             import msvcrt

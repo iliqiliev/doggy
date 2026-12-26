@@ -170,6 +170,7 @@ from .options.types import Options, choices_for_background_image_layout, nullabl
 from .options.utils import DELETE_ENV_VAR, KeyboardMode, KeyDefinition, MapType, clamp_font_size
 from .os_window_size import initial_window_size_func, remembered_window_position, remembered_window_state, window_state_from_cli
 from .popups import pad_popup, popup_for_choices, popup_for_line
+from .progress import ProgressState
 from .scrollback_pager import (
     LiveHistoryFeed,
     ScrollbackPager,
@@ -653,6 +654,8 @@ class Boss:
         # A list of events received so far that are potentially part of a sequence keybinding.
         self.cached_values = cached_values
         self.os_window_map: dict[int, TabManager] = {}
+        # The progress shown in the taskbar buttons of the OS windows on Windows
+        self.taskbar_progress: dict[int, tuple[int, int]] = {}
         self.os_window_death_actions: dict[int, Callable[[], None]] = {}
         self.thumbnail_request_queue: deque[PendingThumbnailRequest] = deque()
         # A window drag whose source finished before its drop on kitty was delivered
@@ -1505,6 +1508,8 @@ class Boss:
                         break
             if tab is not None:
                 tab.remove_window(window)
+                if window.progress.state is not ProgressState.unset:
+                    tab.update_progress()  # so that the progress of the window is no longer shown
                 self._cleanup_tab_after_window_removal(tab)
             if window.needs_attention:
                 self.cancel_bell_attention_if_idle((os_window_id,))
@@ -5256,6 +5261,9 @@ class Boss:
             cancel_bell_attention(os_window_id)
 
     def update_progress_in_dock(self) -> None:
+        if is_windows:
+            self.update_progress_in_taskbar()
+            return
         if not is_macos:
             return
         has_indeterminate_progress = False
@@ -5274,6 +5282,33 @@ class Boss:
             cocoa_show_progress_bar_on_dock_icon(101)
         else:
             cocoa_show_progress_bar_on_dock_icon()
+
+    def update_progress_in_taskbar(self) -> None:
+        # Every OS window has its own taskbar button on Windows, which shows the
+        # progress of the programs in its windows, red when one of them failed
+        # and yellow when one is paused
+        from .fast_data_types import win32_set_taskbar_progress
+
+        shown, self.taskbar_progress = self.taskbar_progress, {}
+        for os_window_id, tm in self.os_window_map.items():
+            states: set[ProgressState] = set()
+            total = count = 0
+            for tab in tm:
+                for w in tab:
+                    p = w.progress
+                    states.add(p.state)
+                    if p.state in (ProgressState.set, ProgressState.paused):
+                        total += p.percent
+                        count += 1
+            for state in (ProgressState.error, ProgressState.paused, ProgressState.set, ProgressState.indeterminate, ProgressState.unset):
+                if state in states:
+                    break
+            percent = total // count if count else 0
+            if state in (ProgressState.error, ProgressState.paused) and not percent:
+                percent = 100  # so that the color can be seen
+            self.taskbar_progress[os_window_id] = q = state.value, percent
+            if shown.get(os_window_id, (0, 0)) != q:
+                win32_set_taskbar_progress(os_window_id, *q)
 
     def on_clipboard_lost(self, which: Literal['clipboard', 'primary']) -> None:
         self.handle_clipboard_loss(which)

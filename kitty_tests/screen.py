@@ -2439,6 +2439,41 @@ class TestScreen(BaseTest):
             parse_bytes(s, b'\x1b]9;4;\x1b\\')
             log_error.assert_called_once()
 
+    def test_taskbar_progress(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from kitty.boss import Boss
+        from kitty.progress import Progress
+
+        def window(state: int = 0, percent: int = -1) -> SimpleNamespace:
+            p = Progress()
+            p.update(state, percent)
+            return SimpleNamespace(progress=p)
+
+        shown: list[tuple[int, int, int]] = []
+        boss = SimpleNamespace(taskbar_progress={})
+
+        def update(**os_windows: list[list[SimpleNamespace]]) -> list[tuple[int, int, int]]:
+            boss.os_window_map = {int(k[1:]): tabs for k, tabs in os_windows.items()}
+            del shown[:]
+            with patch('kitty.fast_data_types.win32_set_taskbar_progress', lambda *a: shown.append(a), create=True):
+                Boss.update_progress_in_taskbar(boss)  # type: ignore
+            return shown
+
+        # each OS window shows the average of its windows, in all its tabs, and
+        # nothing is done for OS windows that never had progress
+        self.ae(update(w1=[[window(1, 20), window()], [window(1, 60)]], w2=[[window()]]), [(1, 1, 40)])
+        # nothing is changed when nothing changed
+        self.ae(update(w1=[[window(1, 20), window()], [window(1, 60)]], w2=[[window()]]), [])
+        # an error or a pause is shown in its color, with the progress of the others
+        self.ae(update(w1=[[window(2), window(1, 60)]], w2=[[window(4, 30), window(1, 50)]]), [(1, 2, 60), (2, 4, 40)])
+        # with the whole bar when there is no progress to show
+        self.ae(update(w1=[[window(2)]], w2=[[window(4)]]), [(1, 2, 100), (2, 4, 100)])
+        self.ae(update(w1=[[window(3), window()]], w2=[[window(3), window(1, 10)]]), [(1, 3, 0), (2, 1, 10)])
+        # an OS window that has no progress any more
+        self.ae(update(w1=[[window()]], w2=[[window(3), window(1, 10)]]), [(1, 0, 0)])
+
     def test_cwd_change_notification(self):
         from kitty.window import Watchers, Window
 

@@ -1064,6 +1064,9 @@ def win32_show_notification(id: int, title: str, body: str, silent: bool, low_ur
 def win32_remove_notification_icon() -> None:
     pass
 
+def win32_set_taskbar_progress(os_window_id: int, state: int, percent: int) -> None:
+    pass
+
 def win32_unix_listen(path: str) -> int:
     pass
 

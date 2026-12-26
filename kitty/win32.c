@@ -3,6 +3,7 @@
  */
 
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include "win32.h"
 #include <errno.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #include <shellapi.h>
 #include <aclapi.h>
 #include <psapi.h>
+#include <shobjidl.h>
 
 // Declared by stdlib.h only with _CRT_RAND_S, which is too late to define when
 // stdlib.h was already included, as it is by compat.h
@@ -1277,6 +1279,44 @@ win32_remove_notification_icon(void) {
         notification_icon_added = false;
     }
     current_notification = 0;
+}
+// }}}
+
+// Taskbar progress {{{
+bool
+win32_set_taskbar_progress(void *hwnd, int state, unsigned percent) {
+    static ITaskbarList3 *taskbar = NULL;
+    static bool failed = false;
+    if (!taskbar && !failed) {
+        // COM is initialized on the main thread by GLFW, for drag and drop
+        HRESULT hr = CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskbarList3, (void **)&taskbar);
+        if (SUCCEEDED(hr) && FAILED(hr = ITaskbarList3_HrInit(taskbar))) {
+            ITaskbarList3_Release(taskbar);
+            taskbar = NULL;
+        }
+        if (!taskbar) {
+            failed = true;
+            set_error_message("Creating the taskbar list failed", (DWORD)hr);
+            return false;
+        }
+    }
+    if (!taskbar) return false;
+    static const TBPFLAG flags[] = {
+        [WIN32_PROGRESS_NONE] = TBPF_NOPROGRESS,
+        [WIN32_PROGRESS_NORMAL] = TBPF_NORMAL,
+        [WIN32_PROGRESS_ERROR] = TBPF_ERROR,
+        [WIN32_PROGRESS_INDETERMINATE] = TBPF_INDETERMINATE,
+        [WIN32_PROGRESS_PAUSED] = TBPF_PAUSED};
+    if (state < 0 || state >= (int)(sizeof(flags) / sizeof(flags[0]))) state = WIN32_PROGRESS_NONE;
+    // Fails until the taskbar button of the window has been created
+    HRESULT hr = ITaskbarList3_SetProgressState(taskbar, (HWND)hwnd, flags[state]);
+    if (SUCCEEDED(hr) && (state == WIN32_PROGRESS_NORMAL || state == WIN32_PROGRESS_ERROR || state == WIN32_PROGRESS_PAUSED))
+        hr = ITaskbarList3_SetProgressValue(taskbar, (HWND)hwnd, percent > 100 ? 100 : percent, 100);
+    if (FAILED(hr)) {
+        set_error_message("Setting the progress in the taskbar failed", (DWORD)hr);
+        return false;
+    }
+    return true;
 }
 // }}}
 

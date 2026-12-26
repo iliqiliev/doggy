@@ -3976,6 +3976,17 @@ win32_remove_notification_icon_py(PyObject UNUSED *self, PyObject *args UNUSED) 
     win32_remove_notification_icon();
     Py_RETURN_NONE;
 }
+
+static PyObject *
+win32_set_taskbar_progress_py(PyObject UNUSED *self, PyObject *args) {
+    unsigned long long os_window_id;
+    int state;
+    unsigned int percent;
+    if (!PyArg_ParseTuple(args, "KiI", &os_window_id, &state, &percent)) return NULL;
+    OSWindow *w = os_window_for_id(os_window_id);
+    if (w && w->handle && glfwGetWin32Window) win32_set_taskbar_progress(glfwGetWin32Window(w->handle), state, percent);
+    Py_RETURN_NONE;
+}
 #endif
 
 static PyObject *
@@ -4779,6 +4790,7 @@ static PyMethodDef module_methods[] = {
     METHODB(win32_set_notification_callback, METH_O),
     {"win32_show_notification", (PyCFunction)win32_show_notification_py, METH_VARARGS, ""},
     {"win32_remove_notification_icon", (PyCFunction)win32_remove_notification_icon_py, METH_NOARGS, ""},
+    {"win32_set_taskbar_progress", (PyCFunction)win32_set_taskbar_progress_py, METH_VARARGS, ""},
 #endif
     METHODB(cocoa_hide_app, METH_NOARGS),
     METHODB(cocoa_hide_other_apps, METH_NOARGS),

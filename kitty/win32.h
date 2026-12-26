@@ -146,6 +146,12 @@ typedef void (*win32_notification_callback)(unsigned long long id, int event);
 bool win32_show_notification(unsigned long long id, const char *title, const char *body, bool silent, bool low_urgency, win32_notification_callback callback);
 // Removes the icon, which would remain in the notification area after kitty exits
 void win32_remove_notification_icon(void);
+// Shows progress in the taskbar button of the window, in percent for the states
+// with a value: green when normal, red for errors and yellow when paused. The
+// states have the values of the OSC 9;4 escape code. Must be called on the main
+// thread.
+enum { WIN32_PROGRESS_NONE, WIN32_PROGRESS_NORMAL, WIN32_PROGRESS_ERROR, WIN32_PROGRESS_INDETERMINATE, WIN32_PROGRESS_PAUSED };
+bool win32_set_taskbar_progress(void *hwnd, int state, unsigned percent);
 // Splits a command line as Windows programs do, into an array to free() with
 // its strings, or NULL on failure
 wchar_t **win32_split_command_line(const wchar_t *cmdline, int *argc);

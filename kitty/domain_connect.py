@@ -33,7 +33,7 @@ from .os_window_size import WindowSize, WindowSizes
 from .session import Session
 from .tabs import Tab, TabManager
 from .typing_compat import BossType
-from .utils import log_error
+from .utils import log_error, waitstatus_to_exitcode
 from .window import Window
 
 
@@ -189,7 +189,7 @@ class Listing:
         def finished(wait_status: int, err: Exception | None) -> None:
             if timer:
                 remove_timer(timer)
-            self.process.returncode = os.waitstatus_to_exitcode(wait_status)  # it is already reaped
+            self.process.returncode = waitstatus_to_exitcode(wait_status)  # it is already reaped
             callback(*self.read())
 
         boss.monitor_pid(self.process.pid, finished)

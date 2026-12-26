@@ -96,6 +96,7 @@ expand_tilde(const char *path, char *ans, size_t ans_sz) {
     safe_snprintf(ans, ans_sz, "%s%s%s", prefix, sep, path + 1);
 }
 
+#ifndef _WIN32
 static size_t
 clean_path(char *path) {
     char *write_ptr = path;
@@ -138,6 +139,7 @@ clean_path(char *path) {
     *write_ptr++ = '\0';
     return write_ptr - path - 1;
 }
+#endif
 
 #ifdef _WIN32
 // The C runtime does the same as lexical_absolute_path() below, also for paths

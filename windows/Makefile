@@ -150,7 +150,8 @@ $(OUT)/kitty.res.o: kitty.rc utf8.manifest $(OUT)/kitty.ico Makefile
 		-DKITTY_VERSION_MINOR=$(word 2,$(KITTY_VERSION)) -DKITTY_VERSION_PATCH=$(word 3,$(KITTY_VERSION)) \
 		-DKITTY_VERSION_STRING='\"$(subst $(space),.,$(KITTY_VERSION))\"' -o $@ kitty.rc
 
-LAUNCHER_BUILD = $(CC) $(KITTY_CFLAGS) -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
+# As on the other platforms, unused parameters such as envp of main() are fine
+LAUNCHER_BUILD = $(CC) $(KITTY_CFLAGS) -Wno-unused-parameter -DWRAPPED_KITTENS='" $(shell cd .. && python3 -c 'import setup; print(setup.wrapped_kittens())') "' \
 		-DKITTY_VERSION='"$(subst $(space),.,$(KITTY_VERSION))"' -DKITTY_LIB_PATH='"../lib/kitty"' \
 		-o $@ $(LAUNCHER_SOURCES) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(shell $(PKG_CONFIG) --libs python3-embed libxxhash) -lbcrypt -lws2_32
 LAUNCHER_DEPS = $(LAUNCHER_SOURCES) $(wildcard ../kitty/launcher/*.h) $(OUT)/obj/compat.o $(OUT)/kitty.res.o $(GENERATED) Makefile

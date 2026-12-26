@@ -4,6 +4,8 @@ package vt
 
 import (
 	"fmt"
+	"math"
+	"slices"
 )
 
 var _ = fmt.Print
@@ -22,6 +24,14 @@ type tracked_cursor struct {
 	dest_x, dest_y uint
 	pending_wrap   bool
 	placed         bool
+}
+
+// A position that is followed through a rewrap, that of the placement ref of
+// an image. The row is relative to the top of the screen, negative for the
+// history. Replaced by the position after the rewrap. Matches TrackedPosition
+type tracked_position struct {
+	row, column int64
+	ref         *image_ref
 }
 
 type rewrap_state struct {
@@ -48,6 +58,23 @@ type rewrap_state struct {
 	// record, which the dest row its cells are copied to takes if it has
 	// none, see join_bidi_record()
 	join_bidi bool
+	// The number of the dest row being written, counting from the first row written, none is when it is -1
+	dest_row int64
+	// Sorted by row and then column. Those before next_position have been
+	// placed, with rows numbered as dest_row is, those from it to
+	// position_limit are in the src row being copied
+	positions                     []tracked_position
+	next_position, position_limit int
+	// The placeholder in the src cell before (x, y), see make_placeholder_explicit()
+	placeholder struct {
+		x, y uint
+		p    image_placeholder
+	}
+	// Just past the last cells copied from a src row with placeholders, see cells_copied()
+	copied struct {
+		src_x, src_y, dest_x uint
+		dest_row             int64
+	}
 }
 
 func (r *rewrap_state) src_xnum() uint  { return r.src_lb.xnum }
@@ -86,6 +113,22 @@ func (r *rewrap_state) init_src_line_basic(y uint, update_state bool) Line {
 	return r.src_hb.Line(r.src_hb_count - y - 1)
 }
 
+// Whether the blanks at the end of the current src line, which continues on
+// the next one, are part of the text, for example, the cursor was moved over
+// them to indent the text after them. Otherwise, they are there only because
+// the next char was too wide to fit in them, see keep_padding_before_wide_char().
+// The space next to multiline chars is always treated as left by them.
+func (r *rewrap_state) trailing_blanks_are_padding(num_blanks uint) bool {
+	if r.current_src_line_has_multline_cells || r.src_y+1 >= r.num_content_lines_before+r.src_hb_count {
+		return false
+	}
+	cells := r.init_src_line_basic(r.src_y+1, false).Cells
+	if c := &cells[0]; c.W2.Is_multicell() != 0 {
+		return c.W2.Y() == 0 && c.multicell_x_limit() <= num_blanks
+	}
+	return cells[len(cells)-1].W1.Next_char_was_wrapped() != 0 || slices.ContainsFunc(cells, func(c Cell) bool { return c.Ch != 0 })
+}
+
 // Returns true if a new dest line is needed for the src line
 func (r *rewrap_state) init_src_line() bool {
 	newline_needed := !r.prev_src_line_ended_with_wrap
@@ -106,6 +149,9 @@ func (r *rewrap_state) init_src_line() bool {
 			break
 		}
 	}
+	if r.src_x_limit < r.src_xnum() && r.prev_src_line_ended_with_wrap && r.trailing_blanks_are_padding(r.src_xnum()-r.src_x_limit) {
+		r.src_x_limit = r.src_xnum()
+	}
 	return newline_needed
 }
 
@@ -117,6 +163,7 @@ func (r *rewrap_state) set_dest_line_attrs(dest_y uint) {
 }
 
 func (r *rewrap_state) first_dest_line() {
+	r.dest_row++
 	if r.src_hb_count > 0 {
 		r.dest_line = r.hb_next_dest_line(false)
 		r.src_line.Attrs.Set_prompt_kind(uint8(UNKNOWN_PROMPT_KIND))
@@ -182,6 +229,7 @@ func (r *rewrap_state) linebuf_next_dest_line(continued bool) uint {
 }
 
 func (r *rewrap_state) next_dest_line(continued bool) {
+	r.dest_row++
 	r.dest_x = 0
 	// the new row has the attrs of the src line
 	r.join_bidi = false
@@ -204,11 +252,108 @@ func (r *rewrap_state) next_dest_line(continued bool) {
 	}
 	if r.sb.attrs[0].Has_dirty_text() != 0 {
 		copy(r.dest_line.Cells, r.sb.cells_for_line(0))
+		carry_row_flags(r.dest_row_attrs(), r.sb.attrs[0])
 		r.current_dest_line_has_multiline_cells = true
 	}
 	r.sb.Index(0, r.sb.ynum-1)
 	if r.sb.attrs[r.sb.ynum-1].Has_dirty_text() != 0 {
 		r.sb.ClearLine(r.sb.ynum-1, true)
+	}
+}
+
+// A row joined from several lines has placeholders if any of them has. Matches carry_row_flags()
+func carry_row_flags(dest *LineAttrs, src LineAttrs) {
+	if src.Has_image_placeholders() != 0 {
+		dest.Set_has_image_placeholders(1)
+	}
+}
+
+// A placeholder without a row or column has those that follow from the cell to
+// the left of it, so when it is no longer next to the same cell, they are added.
+// Must be called just after it is copied. Matches make_placeholder_explicit()
+func (r *rewrap_state) make_placeholder_explicit() {
+	s := &r.placeholder
+	if s.y != r.src_y || s.x > r.src_x {
+		s.x, s.y, s.p = 0, r.src_y, image_placeholder{}
+	}
+	for ; s.x <= r.src_x; s.x++ {
+		s.p.next(r.src_line, s.x)
+	}
+	if !s.p.present {
+		return
+	}
+	row, col, id := num_to_diacritic(s.p.row), num_to_diacritic(s.p.col), num_to_diacritic(s.p.id_higher8)
+	if row == 0 || col == 0 || id == 0 {
+		return // cannot be expressed
+	}
+	c := &r.dest_line.Cells[r.dest_x]
+	c.Ch.Set_ch_or_idx(r.src_line.text_cache.GetOrInsertChars([]rune{image_placeholder_char, row, col, id}))
+	c.Ch.Set_is_idx(1)
+}
+
+// Must be called after num cells are copied from (src_x, src_y) to (dest_x, dest_y). Matches cells_copied()
+func (r *rewrap_state) cells_copied(num uint) {
+	if r.src_line.Attrs.Has_image_placeholders() != 0 {
+		carry_row_flags(r.dest_row_attrs(), r.src_line.Attrs)
+		// The cell to the left can change in the middle of a row as well, when skipping over multiline chars
+		same_left_cell := r.dest_x == 0
+		if r.src_x != 0 {
+			c := &r.copied
+			same_left_cell = c.src_x == r.src_x && c.src_y == r.src_y && c.dest_x == r.dest_x && c.dest_row == r.dest_row
+		}
+		if !same_left_cell {
+			r.make_placeholder_explicit()
+		}
+		r.copied.src_x, r.copied.src_y = r.src_x+num, r.src_y
+		r.copied.dest_x, r.copied.dest_row = r.dest_x+num, r.dest_row
+	}
+}
+
+// Place the positions in the cells of the current src row before x_limit, when
+// the cell at src_x is moved to dest_x in the current dest row. Matches place_positions()
+func (r *rewrap_state) place_positions(x_limit int64) {
+	for ; r.next_position < r.position_limit && r.positions[r.next_position].column < x_limit; r.next_position++ {
+		p := &r.positions[r.next_position]
+		p.row = r.dest_row
+		p.column += int64(r.dest_x) - int64(r.src_x)
+	}
+}
+
+// Matches begin_positions_in_src_row()
+func (r *rewrap_state) begin_positions_in_src_row() {
+	if r.next_position >= len(r.positions) {
+		return
+	}
+	row := int64(r.src_y) - int64(r.src_hb_count)
+	for r.position_limit < len(r.positions) && r.positions[r.position_limit].row == row {
+		r.position_limit++
+	}
+}
+
+// Matches begin_positions()
+func (r *rewrap_state) begin_positions() {
+	// The rows above those being rewrapped keep their distance from them
+	for ; r.next_position < len(r.positions) && r.positions[r.next_position].row < -int64(r.src_hb_count); r.next_position++ {
+		r.positions[r.next_position].row += int64(r.src_hb_count)
+	}
+	r.position_limit = r.next_position
+}
+
+// Matches finish_positions()
+func (r *rewrap_state) finish_positions() {
+	if len(r.positions) == 0 {
+		return
+	}
+	// The rows below the content keep their distance from it
+	for ; r.next_position < len(r.positions); r.next_position++ {
+		r.positions[r.next_position].row += r.dest_row + 1 - int64(r.num_content_lines_before)
+	}
+	top_row_of_screen := r.dest_row + 1
+	if r.dest_line_from_linebuf {
+		top_row_of_screen = r.dest_row - int64(r.dest_y)
+	}
+	for i := range r.positions {
+		r.positions[i].row -= top_row_of_screen
 	}
 }
 
@@ -248,8 +393,22 @@ func (r *rewrap_state) find_space_in_dest_line(num_cells uint) bool {
 	return false
 }
 
+// The next char is wrapped to the next row and can leave blanks after the last
+// cell copied to this row. If that cell is blank as well, make it a space, so
+// that the next rewrap can tell them apart.
+func (r *rewrap_state) keep_padding_before_wide_char() {
+	if r.dest_x > 0 {
+		if c := &r.dest_line.Cells[r.dest_x-1]; c.Ch == 0 && c.W2.Is_multicell() == 0 {
+			c.SetChar(' ')
+		}
+	}
+}
+
 func (r *rewrap_state) find_space_in_dest(num_cells uint) {
 	for !r.find_space_in_dest_line(num_cells) {
+		if num_cells > 1 {
+			r.keep_padding_before_wide_char()
+		}
 		r.next_dest_line(true)
 	}
 }
@@ -316,11 +475,13 @@ func (r *rewrap_state) multiline_copy_src_to_dest() {
 			mc_width = limit - r.src_x
 			if mc_width > r.dest_xnum() {
 				r.update_tracked_cursors(mc_width, r.src_y, r.dest_y, r.src_x_limit)
+				r.place_positions(int64(r.src_x + mc_width))
 				r.src_x += mc_width
 				continue
 			}
 			if c.W2.Y() != 0 && r.src_rows_continuing_char(start, limit, -1, 1) > 0 {
 				// copied with the row above
+				r.place_positions(int64(r.src_x + mc_width))
 				r.src_x += mc_width
 				continue
 			}
@@ -333,7 +494,9 @@ func (r *rewrap_state) multiline_copy_src_to_dest() {
 		if r.join_bidi {
 			r.join_bidi_record()
 		}
+		r.cells_copied(mc_width)
 		r.update_tracked_cursors(mc_width, r.src_y, r.dest_y, r.src_x_limit)
+		r.place_positions(int64(r.src_x + mc_width))
 		if num_rows > 1 {
 			r.copy_multiline_extra_lines(mc_width, num_rows)
 		}
@@ -345,6 +508,9 @@ func (r *rewrap_state) multiline_copy_src_to_dest() {
 func (r *rewrap_state) fast_copy_src_to_dest() {
 	for r.src_x < r.src_x_limit {
 		if r.dest_x >= r.dest_xnum() {
+			if r.src_line.Cells[r.src_x].W2.Is_multicell() != 0 {
+				r.keep_padding_before_wide_char()
+			}
 			r.next_dest_line(true)
 			if r.current_dest_line_has_multiline_cells {
 				r.multiline_copy_src_to_dest()
@@ -363,7 +529,9 @@ func (r *rewrap_state) fast_copy_src_to_dest() {
 		if r.join_bidi {
 			r.join_bidi_record()
 		}
+		r.cells_copied(num)
 		r.update_tracked_cursors(num, r.src_y, r.dest_y, r.src_x_limit)
+		r.place_positions(int64(r.src_x + num))
 		r.src_x += num
 		r.dest_x += num
 	}
@@ -388,6 +556,7 @@ func (r *rewrap_state) rewrap() {
 		return
 	}
 	r.exclude_empty_lines_at_bottom()
+	r.begin_positions()
 	for ; r.src_y < r.num_content_lines_before+r.src_hb_count; r.src_y++ {
 		if r.init_src_line() {
 			if r.src_y > 0 {
@@ -398,11 +567,14 @@ func (r *rewrap_state) rewrap() {
 		} else {
 			r.join_bidi = line_bidi_record(r.src_line) != 0
 		}
+		r.begin_positions_in_src_row()
 		if r.current_src_line_has_multline_cells || r.current_dest_line_has_multiline_cells {
 			r.multiline_copy_src_to_dest()
 		} else {
 			r.fast_copy_src_to_dest()
 		}
+		// those after the text of the line stay at the same distance from its end
+		r.place_positions(math.MaxInt64)
 	}
 	// The lower rows of multiline chars are written to dest from sb when moving to
 	// the next dest line. If the src ended without that happening, for example,
@@ -411,6 +583,7 @@ func (r *rewrap_state) rewrap() {
 	for i := uint(0); i < r.sb.ynum && r.sb.attrs[0].Has_dirty_text() != 0; i++ {
 		r.next_dest_line(false)
 	}
+	r.finish_positions()
 }
 
 type resize_result struct {
@@ -420,8 +593,9 @@ type resize_result struct {
 }
 
 // Resize the screen buffers, rewrapping lines, to the specified size. The
-// history buffer is consumed. The positions of cursors are tracked.
-func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cursors []*tracked_cursor) (ans resize_result, err error) {
+// history buffer is consumed. The positions of cursors and images are tracked,
+// the latter must be sorted by row and then column.
+func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cursors []*tracked_cursor, positions []tracked_position) (ans resize_result, err error) {
 	ans.lb = NewLineBuf(columns, lines, lb.text_cache)
 	sb := NewLineBuf(columns, 2*max_multicell_scale, lb.text_cache)
 	if hb != nil {
@@ -431,7 +605,7 @@ func resize_screen_buffers(lb *LineBuf, hb *HistoryBuf, lines, columns uint, cur
 		// Needed whenever the pager history is on, which it can be turned on after the resize
 		ans.hb.Hyperlinks = hb.Hyperlinks
 	}
-	r := rewrap_state{src_lb: lb, src_hb: hb, dest_lb: ans.lb, dest_hb: ans.hb, sb: sb, cursors: cursors}
+	r := rewrap_state{src_lb: lb, src_hb: hb, dest_lb: ans.lb, dest_hb: ans.hb, sb: sb, cursors: cursors, positions: positions, dest_row: -1}
 	for _, t := range cursors {
 		t.dest_x, t.dest_y, t.placed = t.x, t.y, false
 		t.pending_wrap = t.x >= lb.xnum

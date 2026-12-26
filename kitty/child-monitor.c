@@ -1562,7 +1562,7 @@ render_os_window(OSWindow *w, monotonic_t now, bool scan_for_animated_images, bo
         needs_render = true;
     }
     unsigned int active_window_id = 0, num_visible_windows = 0;
-    bool all_windows_have_same_bg;
+    bool all_windows_have_same_bg = true;
     color_type active_window_bg = 0;
     if (!w->fonts_data) {
         log_error("No fonts data found for window id: %llu", w->id);
@@ -2287,6 +2287,7 @@ static void
 process_cocoa_pending_actions(void) {
     block_cocoa_actions_for_modal_popup();
     if (cocoa_pending_actions[PREFERENCES_WINDOW]) { call_boss(edit_config_file, NULL); }
+    if (cocoa_pending_actions[APPLICATION_REOPEN]) { call_boss(application_reopen, NULL); }
     if (cocoa_pending_actions[NEW_OS_WINDOW]) { call_boss(new_os_window, NULL); }
     if (cocoa_pending_actions[CLOSE_OS_WINDOW]) { call_boss(close_os_window, NULL); }
     if (cocoa_pending_actions[CLOSE_TAB]) { call_boss(close_tab, NULL); }

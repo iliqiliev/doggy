@@ -28,6 +28,55 @@ type cursor_track struct {
 	num_content_lines                    uint
 }
 
+// Returns a function that returns whether num_rows rows of the main screen,
+// starting at first_row, which is negative for the history, have no text. The
+// screen must not change between calls to it. Matches main_rows_are_blank()
+func (self *Screen) main_rows_are_blank() func(first_row int32, num_rows uint32) bool {
+	num_history := int64(self.historybuf.Count())
+	// For every row, from the oldest one of the history, how many rows
+	// starting with it are known to be blank, so that rows covered by many
+	// images are not checked again for each of them
+	var num_blank []uint32
+	return func(first_row int32, num_rows uint32) bool {
+		start := max(0, int64(first_row)+num_history)
+		limit := min(int64(first_row)+num_history+int64(num_rows), num_history+int64(self.lines))
+		if start >= limit {
+			return true
+		}
+		if num_blank == nil {
+			num_blank = make([]uint32, num_history+int64(self.lines))
+		}
+		y := start
+		for y < limit {
+			if n := num_blank[y]; n != 0 {
+				y += int64(n)
+				continue
+			}
+			var cells []Cell
+			if y < num_history {
+				cells = self.historybuf.row_cells(uint(num_history - y - 1))
+			} else {
+				cells = self.main_linebuf.cells_for_line_readonly(uint(y - num_history))
+			}
+			for i := range cells {
+				if c := &cells[i]; (c.Ch != 0 && !c.IsChar(' ')) || c.W2.Is_multicell() != 0 {
+					num_blank[start] = uint32(y - start)
+					return false
+				}
+			}
+			num_blank[y] = 1
+			y++
+		}
+		// later checks that reach any of these rows skip to the end of them
+		for i := start; i < y; {
+			n := num_blank[i]
+			num_blank[i] = uint32(y - i)
+			i += int64(n)
+		}
+		return true
+	}
+}
+
 // Resize the screen, rewrapping the lines of the main screen and its history.
 // A size of zero is treated as one. Returns an error if the new buffers cannot
 // be allocated, the screen then keeps its old buffers.
@@ -70,7 +119,8 @@ func (self *Screen) Resize(lines, columns uint) error {
 	if is_main {
 		main_cursors = append(main_cursors, &cursor.tracked_cursor)
 	}
-	mr, err := resize_screen_buffers(self.main_linebuf, self.historybuf, lines, columns, main_cursors)
+	main_images := self.main_grman.positions_for_resize()
+	mr, err := resize_screen_buffers(self.main_linebuf, self.historybuf, lines, columns, main_cursors, main_images)
 	if err != nil {
 		return err
 	}
@@ -85,9 +135,9 @@ func (self *Screen) Resize(lines, columns uint) error {
 		num_content_lines_before, num_content_lines_after = mr.num_content_lines_before, mr.num_content_lines_after
 	}
 	self.main_grman.remove_all_cell_images()
-	self.main_grman.resize(self.columns, columns, num_content_lines_before, num_content_lines_after)
+	self.main_grman.resize(main_images, self.columns, self.historybuf.Count())
 	self.alt_grman.remove_all_cell_images()
-	self.alt_grman.resize(self.columns, columns, num_content_lines_before, num_content_lines_after)
+	// the lines of the alternate screen are cut off at the bottom, they do not move, nor do its images
 	for _, c := range []*cursor_track{cursor, main_saved, alt_saved} {
 		c.after_x, c.after_y = c.dest_x, c.dest_y
 		c.is_beyond_content = num_content_lines_before > 0 && self.Cursor.Y >= num_content_lines_before
@@ -171,6 +221,9 @@ func (self *Screen) Resize(lines, columns uint) error {
 		for src_line := uint(0); src_line < num_of_prompt_lines && y < self.lines; src_line, y = src_line+1, y+1 {
 			self.main_linebuf.set_line(y, prompt_copy.Line(src_line))
 		}
+	}
+	if len(main_images) > 0 {
+		self.main_grman.keep_images_in_view(self.columns, self.main_rows_are_blank())
 	}
 	// done last, as the prompt lines above can replace the row the cursor is on
 	if !cursor.is_beyond_content {

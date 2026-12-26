@@ -33,6 +33,24 @@ typedef struct Rewrap {
     // the src line continues the dest row and has a bidi record, which the row takes when it has none once a cell of the
     // continuation is copied onto it
     bool join_bidi_record;
+    // The number of the dest row being written, counting from the first row written, none is when it is -1
+    int64_t dest_row;
+    struct {
+        TrackedPosition *items;
+        // Those before next have been placed, with rows numbered as dest_row
+        // is, those from next to limit are in the src row being copied
+        size_t count, next, limit;
+    } positions;
+    // The placeholder in the src cell before (x, y), see make_placeholder_explicit()
+    struct {
+        index_type x, y;
+        ImagePlaceholder p;
+    } placeholder;
+    // Just past the last cells copied from a src row with placeholders, see cells_copied()
+    struct {
+        index_type src_x, src_y, dest_x;
+        int64_t dest_row;
+    } copied;
     // see ResizeResult
     uint64_t dest_hb_num_pushed_from_history;
     index_type dest_hb_history_x;
@@ -94,6 +112,23 @@ init_src_line_basic(Rewrap *r, index_type y, Line *dest, bool update_state) {
 }
 
 static bool
+trailing_blanks_are_padding(Rewrap *r, index_type num_blanks) {
+    // Whether the blanks at the end of the current src line, which continues on
+    // the next one, are part of the text, for example, the cursor was moved over
+    // them to indent the text after them. Otherwise, they are there only because
+    // the next char was too wide to fit in them, see keep_padding_before_wide_char().
+    // The space next to multiline chars is always treated as left by them.
+    if (r->current_src_line_has_multline_cells || r->src.y + 1 >= r->num_content_lines_before + r->src.hb_count) return false;
+    init_src_line_basic(r, r->src.y + 1, &r->src.scratch_line, false);
+    const CPUCell *cells = r->src.scratch_line.cpu_cells;
+    if (cells[0].is_multicell) return !cells[0].y && mcd_x_limit(cells) <= num_blanks;
+    if (cells[src_xnum - 1].next_char_was_wrapped) return true;
+    index_type x = 0;
+    while (x < src_xnum && cells[x].ch_and_idx == BLANK_CHAR) x++;
+    return x < src_xnum;
+}
+
+static bool
 init_src_line(Rewrap *r) {
     bool newline_needed = !r->prev_src_line_ended_with_wrap;
     init_src_line_basic(r, r->src.y, &r->src.line, true);
@@ -109,6 +144,7 @@ init_src_line(Rewrap *r) {
             r->current_src_line_has_multline_cells = true;
             break;
         }
+    if (r->src_x_limit < src_xnum && r->prev_src_line_ended_with_wrap && trailing_blanks_are_padding(r, src_xnum - r->src_x_limit)) r->src_x_limit = src_xnum;
     return newline_needed;
 }
 
@@ -121,8 +157,16 @@ dest_row_attrs(Rewrap *r) {
     return r->dest_line_from_linebuf ? r->dest.lb->line_attrs + r->dest.y : historybuf_attrs(r->dest.hb, 0);
 }
 
+// A row joined from several lines may reorder or have placeholders if any of them may
+static inline void
+carry_row_flags(LineAttrs *dest, LineAttrs src) {
+    if (src.bidi_may_reorder) dest->bidi_may_reorder = true;
+    if (src.has_image_placeholders) dest->has_image_placeholders = true;
+}
+
 static void
 first_dest_line(Rewrap *r) {
+    r->dest_row++;
     if (r->src.hb_count) {
         historybuf_next_dest_line(r->dest.hb, r->as_ansi_buf, &r->src.line, 0, &r->dest.line, false);
         r->src.line.attrs.prompt_kind = UNKNOWN_PROMPT_KIND;
@@ -168,6 +212,7 @@ linebuf_next_dest_line(Rewrap *r, bool continued) {
 
 static void
 next_dest_line(Rewrap *r, bool continued) {
+    r->dest_row++;
     r->dest.x = 0;
     // the new row has the attrs of the src line
     r->join_bidi_record = false;
@@ -191,7 +236,7 @@ next_dest_line(Rewrap *r, bool continued) {
         CPUCell *cpu_cells;
         linebuf_init_cells(r->sb, 0, &cpu_cells, NULL);
         memcpy(r->dest.line.cpu_cells, cpu_cells, dest_xnum * sizeof(cpu_cells[0]));
-        if (r->sb->line_attrs[0].bidi_may_reorder) dest_row_attrs(r)->bidi_may_reorder = true;
+        carry_row_flags(dest_row_attrs(r), r->sb->line_attrs[0]);
         r->current_dest_line_has_multiline_cells = true;
     }
     linebuf_index(r->sb, 0, r->sb->ynum - 1);
@@ -230,8 +275,21 @@ find_space_in_dest_line(Rewrap *r, index_type num_cells) {
 }
 
 static void
+keep_padding_before_wide_char(Rewrap *r) {
+    // The next char is wrapped to the next row and can leave blanks after the
+    // last cell copied to this row. If that cell is blank as well, make it a
+    // space, so that the next rewrap can tell them apart.
+    if (!r->dest.x) return;
+    CPUCell *c = r->dest.line.cpu_cells + r->dest.x - 1;
+    if (c->ch_and_idx == BLANK_CHAR && !c->is_multicell) cell_set_char(c, ' ');
+}
+
+static void
 find_space_in_dest(Rewrap *r, index_type num_cells) {
-    while (!find_space_in_dest_line(r, num_cells)) next_dest_line(r, true);
+    while (!find_space_in_dest_line(r, num_cells)) {
+        if (num_cells > 1) keep_padding_before_wide_char(r);
+        next_dest_line(r, true);
+    }
 }
 
 static void
@@ -250,10 +308,83 @@ join_bidi_record(Rewrap *r) {
     if (!r->dest_line_from_linebuf) r->dest.hb->bidi_stamped = true;
 }
 
-// A row joined from several lines may reorder if any of them may
+// A placeholder without a row or column has those that follow from the cell to
+// the left of it, so when it is no longer next to the same cell, they are added.
+// Must be called just after it is copied.
+static void
+make_placeholder_explicit(Rewrap *r) {
+    if (r->placeholder.y != r->src.y || r->placeholder.x > r->src.x) {
+        zero_at_ptr(&r->placeholder);
+        r->placeholder.y = r->src.y;
+    }
+    RAII_ListOfChars(lc);
+    while (r->placeholder.x <= r->src.x) next_image_placeholder(r->src.line.cpu_cells + r->placeholder.x++, r->src.line.text_cache, &lc, &r->placeholder.p);
+    const ImagePlaceholder *p = &r->placeholder.p;
+    if (!p->present) return;
+    const char_type row = num_to_diacritic(p->row), col = num_to_diacritic(p->col), id = num_to_diacritic(p->image_id_higher8);
+    if (!row || !col || !id) return; // cannot be expressed
+    lc.count = 4;
+    lc.chars[0] = IMAGE_PLACEHOLDER_CHAR;
+    lc.chars[1] = row;
+    lc.chars[2] = col;
+    lc.chars[3] = id;
+    cell_set_chars(r->dest.line.cpu_cells + r->dest.x, r->src.line.text_cache, &lc);
+}
+
 static inline void
-carry_bidi_bit(Rewrap *r) {
-    if (r->src.line.attrs.bidi_may_reorder) dest_row_attrs(r)->bidi_may_reorder = true;
+cells_copied(Rewrap *r, index_type num) {
+    // Must be called after num cells are copied from (src.x, src.y) to (dest.x, dest.y)
+    const LineAttrs a = r->src.line.attrs;
+    if (UNLIKELY(a.bidi_may_reorder || a.has_image_placeholders)) {
+        carry_row_flags(dest_row_attrs(r), a);
+        if (a.has_image_placeholders) {
+            // The cell to the left can change in the middle of a row as well, when skipping over multiline chars
+            const bool same_left_cell =
+                r->src.x ? (r->copied.src_x == r->src.x && r->copied.src_y == r->src.y && r->copied.dest_x == r->dest.x && r->copied.dest_row == r->dest_row)
+                         : !r->dest.x;
+            if (!same_left_cell) make_placeholder_explicit(r);
+            r->copied.src_x = r->src.x + num;
+            r->copied.src_y = r->src.y;
+            r->copied.dest_x = r->dest.x + num;
+            r->copied.dest_row = r->dest_row;
+        }
+    }
+}
+
+// Place the positions in the cells of the current src row before x_limit, when
+// the cell at src.x is moved to dest.x in the current dest row
+static inline void
+place_positions(Rewrap *r, int64_t x_limit) {
+    for (; r->positions.next < r->positions.limit && r->positions.items[r->positions.next].column < x_limit; r->positions.next++) {
+        TrackedPosition *p = r->positions.items + r->positions.next;
+        p->row = r->dest_row;
+        p->column += (int64_t)r->dest.x - r->src.x;
+    }
+}
+
+static inline void
+begin_positions_in_src_row(Rewrap *r) {
+    if (LIKELY(r->positions.next >= r->positions.count)) return;
+    const int64_t row = (int64_t)r->src.y - r->src.hb_count;
+    while (r->positions.limit < r->positions.count && r->positions.items[r->positions.limit].row == row) r->positions.limit++;
+}
+
+static void
+begin_positions(Rewrap *r) {
+    // The rows above those being rewrapped keep their distance from them
+    for (; r->positions.next < r->positions.count && r->positions.items[r->positions.next].row < -(int64_t)r->src.hb_count; r->positions.next++)
+        r->positions.items[r->positions.next].row += r->src.hb_count;
+    r->positions.limit = r->positions.next;
+}
+
+static void
+finish_positions(Rewrap *r) {
+    if (!r->positions.count) return;
+    // The rows below the content keep their distance from it
+    for (; r->positions.next < r->positions.count; r->positions.next++)
+        r->positions.items[r->positions.next].row += r->dest_row + 1 - (int64_t)r->num_content_lines_before;
+    const int64_t top_row_of_screen = r->dest_line_from_linebuf ? r->dest_row - r->dest.y : r->dest_row + 1;
+    for (size_t i = 0; i < r->positions.count; i++) r->positions.items[i].row -= top_row_of_screen;
 }
 
 static void
@@ -314,11 +445,13 @@ multiline_copy_src_to_dest(Rewrap *r) {
             mc_width = cols.limit - r->src.x;
             if (mc_width > dest_xnum) {
                 update_tracked_cursors(r, mc_width, r->src.y, r->dest.y, r->src_x_limit);
+                place_positions(r, (int64_t)r->src.x + mc_width);
                 r->src.x += mc_width;
                 continue;
             }
             if (c->y && src_rows_continuing_char(r, cols, -1, 1)) {
                 // copied with the row above
+                place_positions(r, (int64_t)r->src.x + mc_width);
                 r->src.x += mc_width;
                 continue;
             }
@@ -327,8 +460,9 @@ multiline_copy_src_to_dest(Rewrap *r) {
         find_space_in_dest(r, mc_width);
         copy_range(&r->src.line, r->src.x, &r->dest.line, r->dest.x, mc_width);
         if (UNLIKELY(r->join_bidi_record)) join_bidi_record(r);
-        carry_bidi_bit(r);
+        cells_copied(r, mc_width);
         update_tracked_cursors(r, mc_width, r->src.y, r->dest.y, r->src_x_limit);
+        place_positions(r, (int64_t)r->src.x + mc_width);
         if (num_rows > 1) copy_multiline_extra_lines(r, mc_width, num_rows);
         r->src.x += mc_width;
         r->dest.x += mc_width;
@@ -341,6 +475,7 @@ fast_copy_src_to_dest(Rewrap *r) {
     CPUCell *c;
     while (r->src.x < r->src_x_limit) {
         if (r->dest.x >= dest_xnum) {
+            if (r->src.line.cpu_cells[r->src.x].is_multicell) keep_padding_before_wide_char(r);
             next_dest_line(r, true);
             if (r->current_dest_line_has_multiline_cells) {
                 multiline_copy_src_to_dest(r);
@@ -355,8 +490,9 @@ fast_copy_src_to_dest(Rewrap *r) {
         }
         copy_range(&r->src.line, r->src.x, &r->dest.line, r->dest.x, num);
         if (UNLIKELY(r->join_bidi_record)) join_bidi_record(r);
-        carry_bidi_bit(r);
+        cells_copied(r, num);
         update_tracked_cursors(r, num, r->src.y, r->dest.y, r->src_x_limit);
+        place_positions(r, (int64_t)r->src.x + num);
         r->src.x += num;
         r->dest.x += num;
     }
@@ -386,20 +522,25 @@ rewrap(Rewrap *r) {
     setup_line(r->src.lb->text_cache, dest_xnum, &r->dest.scratch_line);
 
     exclude_empty_lines_at_bottom(r);
+    begin_positions(r);
 
     for (; r->src.y < r->num_content_lines_before + r->src.hb_count; r->src.y++) {
         if (init_src_line(r)) {
             if (r->src.y) next_dest_line(r, false);
             else first_dest_line(r);
         } else r->join_bidi_record = line_has_bidi_record(&r->src.line.attrs, &r->src.line);
+        begin_positions_in_src_row(r);
         if (r->current_src_line_has_multline_cells || r->current_dest_line_has_multiline_cells) multiline_copy_src_to_dest(r);
         else fast_copy_src_to_dest(r);
+        // those after the text of the line stay at the same distance from its end
+        place_positions(r, INT64_MAX);
     }
     // The lower rows of multiline chars are written to dest from sb when moving to
     // the next dest line. If the src ended without that happening, for example,
     // because the lines after a multiline char were continuations that fit on
     // its first row, write out the remaining rows.
     for (index_type i = 0; i < r->sb->ynum && r->sb->line_attrs[0].has_dirty_text; i++) next_dest_line(r, false);
+    finish_positions(r);
     // the screen had no content
     if (!r->dest_hb_boundary_known && r->dest.hb) r->dest_hb_num_pushed_from_history = r->dest.hb->num_pushed;
 }
@@ -439,7 +580,14 @@ clear_trailing_blanks(HistoryBuf *hb, index_type count) {
 
 ResizeResult
 resize_screen_buffers(
-    LineBuf *lb, HistoryBuf *hb, HistoryResizeMode hb_mode, index_type lines, index_type columns, ANSIBuf *as_ansi_buf, TrackCursor *cursors) {
+    LineBuf *lb,
+    HistoryBuf *hb,
+    HistoryResizeMode hb_mode,
+    index_type lines,
+    index_type columns,
+    ANSIBuf *as_ansi_buf,
+    TrackCursor *cursors,
+    const TrackedPositions *positions) {
     ResizeResult ans = {0};
     ans.lb = alloc_linebuf(lines, columns, lb->text_cache);
     if (!ans.lb) return ans;
@@ -488,8 +636,13 @@ resize_screen_buffers(
         .as_ansi_buf = as_ansi_buf,
         .cursors = cursors,
         .sb = sb,
+        .dest_row = -1,
         .consume_src_hb = hb_mode != HISTORY_PRESERVE,
     };
+    if (positions) {
+        r.positions.items = positions->items;
+        r.positions.count = positions->count;
+    }
     for (TrackCursor *t = cursors; !t->is_sentinel; t++) {
         t->dest_x = t->x;
         t->dest_y = t->y;

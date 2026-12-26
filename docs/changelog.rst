@@ -173,7 +173,8 @@ Detailed list of changes
 
   - :doc:`Smooth scrolling <smooth-scrolling-protocol>` of regions of the screen,
     pixel by pixel, used by the :doc:`diff </kittens/diff>` and choose-app
-    kittens
+    kittens. Try it, including scrolling driven by the program itself, with
+    :code:`kitten mouse-demo`
 
   - :ref:`Detailed mouse events <detailed_mouse_events>`, with pixel positions,
     click counts, enter/leave and high resolution scrolling with momentum
@@ -302,13 +303,14 @@ Detailed list of changes
   (:pull:`11018`, :pull:`11201`, :pull:`11203`)
 
 - diff kitten: Fix searching, copying selected text, detection of renamed files,
-  highlighting of changes within lines, comparing symlinks to directories and
-  failing on directory trees containing broken symlinks or symlinks to
-  directories (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`)
+  highlighting of changes within lines, comparing symlinks to directories,
+  showing the names of remote hosts that contain a hyphen and failing on
+  directory trees containing broken symlinks or symlinks to directories
+  (:pull:`11186`, :pull:`11189`, :pull:`11193`, :pull:`11228`)
 
 - Fix various smaller problems in the hints, icat, themes, choose-fonts,
-  choose-files, hyperlinked_grep and edit-in-kitty kittens and in line editing
-  in kittens
+  choose-files, hyperlinked_grep, unicode_input and edit-in-kitty kittens and in
+  line editing in kittens
 
 - :doc:`Open actions <open_actions>`: ``fragment_matches`` is now case sensitive,
   like ``url``, and semicolons in URL paths are preserved (:pull:`11165`)
@@ -338,6 +340,16 @@ Detailed list of changes
   rules of a repository inside repositories nested in it, and allow negated
   patterns to override the rules from other ignore files (:pull:`11231`)
 
+- Linux: Fix italic glyphs that extend to the left of their cell, such as ``m``
+  in some fonts, having too much of their left edge cut off
+
+- Fix the right edge of some glyphs being cut off in right aligned or centered
+  fractionally scaled text
+
+- Graphics protocol: :ref:`Specify <graphics_resize>` how images behave when the
+  window is resized or the font size changes: they now move with the text they
+  are placed in and remain in the same cells. Also fix various bugs with images,
+  Unicode placeholders and indentation on resize (:iss:`9285`)
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -1186,10 +1186,15 @@ notification_window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 
 static HICON
 app_icon(bool large) {
-    // The icon of kitty.exe, see windows/kitty.rc
-    const int sz = GetSystemMetrics(large ? SM_CXICON : SM_CXSMICON);
-    HICON ans = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR);
-    return ans ? ans : LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    // The icon of kitty.exe, see windows/kitty.rc, loaded once, as every
+    // notification uses it and each load would create another icon
+    static HICON icons[2];
+    if (!icons[large]) {
+        const int sz = GetSystemMetrics(large ? SM_CXICON : SM_CXSMICON);
+        icons[large] = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR);
+        if (!icons[large]) icons[large] = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    }
+    return icons[large];
 }
 
 static bool

@@ -62,6 +62,8 @@ typedef struct _GLFWwindowWin32 {
     bool cursorTracked, iconified, maximized, transparent;
     // Whether the user is currently resizing the window, as opposed to moving it
     bool live_resize_in_progress;
+    // The window is being moved by the program, which keeps its size on a monitor with a different DPI
+    bool keep_size_on_dpi_change;
     int width, height;
     int lastCursorPosX, lastCursorPosY;
     WCHAR highSurrogate;

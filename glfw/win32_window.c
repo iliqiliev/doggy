@@ -668,7 +668,14 @@ window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         case WM_GETMINMAXINFO: on_get_min_max_info(window, (MINMAXINFO *)lparam); return 0;
         case WM_DPICHANGED: {
             const RECT *r = (const RECT *)lparam;
-            SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOACTIVATE | SWP_NOZORDER);
+            if (window->win32.keep_size_on_dpi_change) {
+                // The size was chosen for the monitor it is moved to, such as one
+                // remembered there, instead of the scaled one Windows suggests
+                const RECT f = frame_rect(window, LOWORD(wparam));
+                RECT c;
+                GetClientRect(hwnd, &c);
+                SetWindowPos(hwnd, NULL, r->left, r->top, c.right + f.right - f.left, c.bottom + f.bottom - f.top, SWP_NOACTIVATE | SWP_NOZORDER);
+            } else SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOACTIVATE | SWP_NOZORDER);
             const float scale = LOWORD(wparam) / (float)USER_DEFAULT_SCREEN_DPI;
             _glfwInputWindowContentScale(window, scale, scale);
             return 0;
@@ -819,7 +826,9 @@ _glfwPlatformGetWindowPos(_GLFWwindow *window, int *xpos, int *ypos) {
 void
 _glfwPlatformSetWindowPos(_GLFWwindow *window, int xpos, int ypos) {
     const RECT f = frame_rect(window, window_dpi(window));
+    window->win32.keep_size_on_dpi_change = true;
     SetWindowPos(window->win32.handle, NULL, xpos + f.left, ypos + f.top, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+    window->win32.keep_size_on_dpi_change = false;
 }
 
 void

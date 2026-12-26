@@ -445,23 +445,33 @@ on_key(_GLFWwindow *window, UINT msg, UINT vk, LPARAM lparam) {
 
 void
 _glfwPlatformUpdateIMEState(_GLFWwindow *window, const GLFWIMEUpdateEvent *ev) {
-    HIMC context = ImmGetContext(window->win32.handle);
-    if (!context) return;
+    const HWND hwnd = window->win32.handle;
+    // NULL when the IME is disabled for the window
+    HIMC context = ImmGetContext(hwnd);
     switch (ev->type) {
         case GLFW_IME_UPDATE_FOCUS:
             window->win32.ime_focused = ev->focused;
-            if (!ev->focused) ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            if (context && !ev->focused) ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
             break;
-        case GLFW_IME_UPDATE_CURSOR_POSITION: {
-            const POINT pos = {ev->cursor.left, ev->cursor.top};
-            const RECT cursor = {ev->cursor.left, ev->cursor.top, ev->cursor.left + ev->cursor.width, ev->cursor.top + ev->cursor.height};
-            COMPOSITIONFORM composition = {.dwStyle = CFS_POINT, .ptCurrentPos = pos};
-            ImmSetCompositionWindow(context, &composition);
-            CANDIDATEFORM candidate = {.dwStyle = CFS_EXCLUDE, .ptCurrentPos = pos, .rcArea = cursor};
-            ImmSetCandidateWindow(context, &candidate);
-        } break;
+        case GLFW_IME_UPDATE_CURSOR_POSITION:
+            if (context) {
+                const POINT pos = {ev->cursor.left, ev->cursor.top};
+                const RECT cursor = {ev->cursor.left, ev->cursor.top, ev->cursor.left + ev->cursor.width, ev->cursor.top + ev->cursor.height};
+                COMPOSITIONFORM composition = {.dwStyle = CFS_POINT, .ptCurrentPos = pos};
+                ImmSetCompositionWindow(context, &composition);
+                CANDIDATEFORM candidate = {.dwStyle = CFS_EXCLUDE, .ptCurrentPos = pos, .rcArea = cursor};
+                ImmSetCandidateWindow(context, &candidate);
+            }
+            break;
+        case GLFW_IME_UPDATE_ENABLED:
+            // Without an input context the IME does nothing for the window,
+            // and the keys are received as they are typed
+            if (window->imeDisabled && context) ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+            if (context) ImmReleaseContext(hwnd, context);
+            ImmAssociateContextEx(hwnd, NULL, window->imeDisabled ? 0 : IACE_DEFAULT);
+            return;
     }
-    ImmReleaseContext(window->win32.handle, context);
+    if (context) ImmReleaseContext(hwnd, context);
 }
 // }}}
 

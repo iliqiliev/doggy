@@ -131,7 +131,8 @@ win32_socket_poll(struct pollfd *fds_, size_t count, int timeout_ms) {
         return -1;
     }
     for (size_t i = 0; i < count; i++) {
-        w[i].fd = S(fds[i].fd);
+        // Ignored when negative, as by poll(), which WSAPoll() does for INVALID_SOCKET
+        w[i].fd = fds[i].fd < 0 ? INVALID_SOCKET : S(fds[i].fd);
         w[i].events = 0;
         w[i].revents = 0;
         if (fds[i].events & K_POLLIN) w[i].events |= POLLRDNORM;

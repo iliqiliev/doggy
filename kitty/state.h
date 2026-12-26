@@ -512,6 +512,7 @@ typedef struct CursorTrail {
     bool target_updated;             // set when cursor moves to a new cell; consumed by child-monitor to fire shader events
     bool prev_edge_valid;            // true once cursor_edge_* has been set at least once
     bool window_changed;             // set when the most recent cursor move was into a different window
+    bool grid_changed;               // set when the cells of the window moved or changed size, not the cursor
     id_type window_id;               // the window whose cursor the trail last followed
     monotonic_t command_finished_at; // command_state.finished_at observed at the last cursor move or window change
     monotonic_t updated_at;
@@ -525,6 +526,7 @@ typedef struct CursorTrail {
     float cursor_edge_y[2];
     float prev_cursor_edge_x[2];                   // cursor_edge_x before the most recent cursor move
     float prev_cursor_edge_y[2];                   // cursor_edge_y before the most recent cursor move
+    float grid[4];                                 // the origin and cell size, in NDC, cursor_edge_* were computed with
     CursorMove history[CURSOR_TRAIL_HISTORY_SIZE]; // recent cursor moves that started a trail, most recent first
 } CursorTrail;
 

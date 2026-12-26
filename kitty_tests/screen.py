@@ -662,6 +662,18 @@ class TestScreen(BaseTest):
                 parse_bytes(after, shell_marks + f'\x1b[6;{new_col}H'.encode())
                 self.ae(simulate_cursor_trail_tab_switch(before, after, move_col), (switch_moves, cursor_moves, cursor_moves))
 
+    def test_cursor_trail_after_resize(self):
+        from kitty.fast_data_types import simulate_cursor_trail_resize
+        from kitty.options.utils import cursor_blink_interval
+
+        opts = {'cursor_trail': 1, 'cursor_blink_interval': cursor_blink_interval('0')}
+        for width, height in ((1000, 700), (400, 300), (800, 600)):
+            with self.subTest(width=width, height=height):
+                s = self.create_screen(cols=40, lines=20, options=opts)
+                parse_bytes(s, b'\x1b[16;30H')
+                # the cursor stays in its cell, so there is no trail, but moving it still starts one
+                self.ae(simulate_cursor_trail_resize(s, width, height, 5), (False, True))
+
     def test_selection_uses_rendered_scroll_state(self):
         # A selection rendered during a pause must match the frozen frame even
         # though output has moved the live view

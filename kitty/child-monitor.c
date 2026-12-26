@@ -3705,10 +3705,45 @@ simulate_cursor_trail_tab_switch(PyObject *self UNUSED, PyObject *args) {
     return PyTuple_Pack(3, moved_on_switch ? Py_True : Py_False, trail.target_updated ? Py_True : Py_False, trail.needs_render ? Py_True : Py_False);
 }
 
+// Whether the trail is drawn after the OS window is resized, with the cursor in
+// the same cell, and after the cursor then moves to another column
+static PyObject *
+simulate_cursor_trail_resize(PyObject *self UNUSED, PyObject *args) {
+    Screen *screen;
+    unsigned int width, height, column;
+    if (!PyArg_ParseTuple(args, "O!III", &Screen_Type, &screen, &width, &height, &column)) return NULL;
+    OSWindow os_window = {.viewport_width = 800, .viewport_height = 600, .is_focused = true};
+    Window window = {.id = 1, .render_data = {.screen = screen}};
+    CursorTrail trail = {0};
+    monotonic_t now = monotonic() + s_to_monotonic_t(1);
+    for (int i = 0; i < 2; i++) {
+        if (i) now += s_to_monotonic_t(1);
+        collect_cursor_info(&screen->cursor_render_info, &window, now, &os_window);
+        update_cursor_trail(&trail, &window, now, &os_window);
+    }
+    // the next frame, the trail would still be on its way there
+    now += ms_to_monotonic_t(16);
+    os_window.viewport_width = width;
+    os_window.viewport_height = height;
+    collect_cursor_info(&screen->cursor_render_info, &window, now, &os_window);
+    update_cursor_trail(&trail, &window, now, &os_window);
+    const bool drawn_after_resize = trail.needs_render;
+
+    now += s_to_monotonic_t(1);
+    update_cursor_trail(&trail, &window, now, &os_window);
+    screen->parsing_at = now;
+    screen_cursor_position(screen, screen->cursor->y + 1, column);
+    now += ms_to_monotonic_t(16);
+    collect_cursor_info(&screen->cursor_render_info, &window, now, &os_window);
+    update_cursor_trail(&trail, &window, now, &os_window);
+    return PyTuple_Pack(2, drawn_after_resize ? Py_True : Py_False, trail.needs_render ? Py_True : Py_False);
+}
+
 static PyMethodDef module_methods[] = {
     METHODB(safe_pipe, METH_VARARGS),
     METHODB(is_render_in_progress, METH_NOARGS),
     METHODB(simulate_cursor_trail_tab_switch, METH_VARARGS),
+    METHODB(simulate_cursor_trail_resize, METH_VARARGS),
     {"add_timer", (PyCFunction)add_python_timer, METH_VARARGS, ""},
     {"remove_timer", (PyCFunction)remove_python_timer, METH_VARARGS, ""},
     METHODB(monitor_pid, METH_VARARGS),

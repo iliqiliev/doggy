@@ -50,6 +50,11 @@ update_cursor_trail_target(CursorTrail *ct, Window *w, ndc_coords g) {
         default: break;
     }
     if (left != FLT_MAX) {
+        // The trail is in NDC, so resizing the OS window or changing the font
+        // size moves the cursor in it although the cursor stays in its cell
+        const float grid[4] = {g.xstart, g.ystart, g.dx, g.dy};
+        ct->grid_changed = ct->prev_edge_valid && ct->window_id == w->id && memcmp(ct->grid, grid, sizeof(grid)) != 0;
+        memcpy(ct->grid, grid, sizeof(grid));
         if (EDGE(x, 0) != left || EDGE(x, 1) != right || EDGE(y, 0) != top || EDGE(y, 1) != bottom) {
             ct->target_updated = true;
             ct->window_changed = ct->window_id && ct->window_id != w->id;
@@ -83,6 +88,8 @@ record_cursor_move(CursorTrail *ct, monotonic_t now) {
 static bool
 should_skip_cursor_trail_update(CursorTrail *ct, ndc_coords g, OSWindow *os_window, Window *w) {
     if (os_window->live_resize.in_progress) { return true; }
+    // the layout settles on the new size only after a live resize ends, snap to the cursor then
+    if (ct->grid_changed) { return true; }
 
     if (!WD.screen->modes.mDECTCEM && ct->opacity <= 0.0f) { return true; }
 
@@ -203,6 +210,7 @@ update_cursor_trail(CursorTrail *ct, Window *w, monotonic_t now, OSWindow *os_wi
     memcpy(ct->previous_corner_x, ct->corner_x, sizeof(ct->previous_corner_x));
     memcpy(ct->previous_corner_y, ct->corner_y, sizeof(ct->previous_corner_y));
     ct->target_updated = false;
+    ct->grid_changed = false;
     ndc_coords g = {
         .xstart = gl_pos_x((int)w->render_data.geometry.left - (int)w->render_data.crop.x, os_window->viewport_width),
         .ystart = gl_pos_y((int)w->render_data.geometry.top - (int)w->render_data.crop.y, os_window->viewport_height),

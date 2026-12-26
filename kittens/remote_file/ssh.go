@@ -15,7 +15,12 @@ import (
 // Must match kittens/remote_file/main.py is_ssh_kitten_sentinel
 const is_ssh_kitten_sentinel = `!#*&$#($ssh-kitten)(##$`
 
+// Must match kittens/remote_file/main.py is_domain_sentinel
+const is_domain_sentinel = `!#*&$#($domain)(##$`
+
 type SSHConnectionData struct {
+	// The address of a domain that is not reached using ssh, such as one in a container
+	Domain           string
 	Binary           string
 	Hostname         string
 	Port             int
@@ -34,6 +39,10 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 	}
 	first, _ := items[0].(string)
 	ans := &SSHConnectionData{}
+	if first == is_domain_sentinel {
+		ans.Domain, _ = items[1].(string)
+		return ans, nil
+	}
 	if first == is_ssh_kitten_sentinel {
 		// Python: SSHConnectionData(sentinel, cli_data[-1], -1, identity_file=json.dumps(cli_data[1:]))
 		// with the cmdline stripped of -t flags and its last two items.
@@ -68,11 +77,12 @@ func parse_conn_data(raw string) (*SSHConnectionData, error) {
 	return ans, nil
 }
 
-// uses_control_master reports whether the connection to the server is shared
-// by the commands, with an SSH ControlMaster. The OpenSSH of Windows has no
-// ControlMaster, there every command makes its own connection.
+// uses_control_master reports whether there is a connection to the server that
+// has to be created and closed, an SSH ControlMaster shared by the commands.
+// The OpenSSH of Windows has no ControlMaster, there every command makes its
+// own connection.
 func (c *SSHConnectionData) uses_control_master() bool {
-	return !c.IsSSHKitten && runtime.GOOS != "windows"
+	return !c.IsSSHKitten && c.Domain == "" && runtime.GOOS != "windows"
 }
 
 func (c *SSHConnectionData) cmd_prefix() []string {

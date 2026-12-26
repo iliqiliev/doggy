@@ -5,6 +5,7 @@ package remote_file
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"hash"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -110,6 +112,104 @@ func (r *failure_recorder) Write(p []byte) (n int, err error) {
 	return
 }
 
+// Precedes the contents of files downloaded from domains
+const start_of_file = "KITTY_START_OF_FILE\n"
+
+// Discards everything before the contents of the file, as the startup files of
+// login shells, which are used for some domains, can output things.
+type file_after_marker struct {
+	w      io.Writer
+	before []byte
+	found  bool
+}
+
+func (f *file_after_marker) Write(p []byte) (int, error) {
+	if f.found {
+		return f.w.Write(p)
+	}
+	f.before = append(f.before, p...)
+	_, data, found := bytes.Cut(f.before, []byte(start_of_file))
+	if !found {
+		// keep only what could be the start of the marker
+		f.before = f.before[max(0, len(f.before)-len(start_of_file)+1):]
+		return len(p), nil
+	}
+	f.found, f.before = true, nil
+	if len(data) > 0 {
+		if _, err := f.w.Write(data); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+// Runs a command that writes the remote file to output
+func (m *ControlMaster) run_download(output, errs io.Writer) (cmdline []string, err error) {
+	if m.conn.Domain != "" {
+		cmd, err := shell_in_domain(m.conn.Domain)
+		if err != nil {
+			return nil, err
+		}
+		file := &file_after_marker{w: output}
+		cmd.Stdin = strings.NewReader("echo " + strings.TrimSpace(start_of_file) + "; exec cat " + utils.QuoteStringForSH(m.remote_path) + "\n")
+		cmd.Stdout, cmd.Stderr = file, errs
+		if err = cmd.Run(); err == nil && !file.found {
+			err = fmt.Errorf("no response from the shell in the domain %s", m.conn.Domain)
+			fmt.Fprintln(errs, err)
+		}
+		return cmd.Args, err
+	}
+	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "cat", shlex.Quote(m.remote_path))
+	cmd := m.conn.command(argv)
+	cmd.Stdout, cmd.Stderr = output, errs
+	return argv, cmd.Run()
+}
+
+// The returned function must be called after the command is run
+func (m *ControlMaster) upload_command(data io.Reader, suppress_output bool) (*exec.Cmd, func(), error) {
+	if m.conn.Domain != "" {
+		cmd, err := shell_in_domain(m.conn.Domain)
+		if err != nil {
+			return nil, nil, err
+		}
+		var cleanup func()
+		cmd.Stdin, cleanup = upload_script(m.remote_path, data)
+		return cmd, cleanup, nil
+	}
+	prefix := m.conn.cmd_prefix()
+	if !suppress_output {
+		prefix = m.conn.batch_cmd_prefix()
+	}
+	argv := append(prefix, m.conn.Hostname, "cat", ">", shlex.Quote(m.remote_path))
+	cmd := m.conn.command(argv)
+	cmd.Stdin = data
+	return cmd, func() {}, nil
+}
+
+// A script for sh that creates the file at path. The data is part of the script,
+// as shells can read more than the script from their STDIN.
+func upload_script(path string, data io.Reader) (io.Reader, func()) {
+	r, w := io.Pipe()
+	go func() {
+		_, err := fmt.Fprintf(w, "base64 -d > %s << 'KITTY_END_OF_FILE'\n", utils.QuoteStringForSH(path))
+		buf := make([]byte, 57*1024) // a multiple of three, so that there is padding only at the end
+		for err == nil {
+			var n int
+			n, err = io.ReadFull(data, buf)
+			for chunk := range slices.Chunk(buf[:n], 57) {
+				if _, werr := io.WriteString(w, base64.StdEncoding.EncodeToString(chunk)+"\n"); werr != nil {
+					return
+				}
+			}
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			_, err = io.WriteString(w, "KITTY_END_OF_FILE\n")
+		}
+		_ = w.CloseWithError(err)
+	}()
+	return r, func() { _ = r.Close() }
+}
+
 // Download copies the remote file to m.Dest. The destination is not modified
 // unless the download succeeds. Normally the download is staged next to the
 // destination and atomically renamed into place. When that would lose
@@ -195,22 +295,19 @@ func (m *ControlMaster) Download() (err error) {
 	} else {
 		defer remove_on_signal(staged_path)()
 	}
-	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "cat", shlex.Quote(m.remote_path))
-	cmd := m.conn.command(argv)
 	sink := &failure_recorder{w: staged}
-	cmd.Stdout = sink
+	var output io.Writer = sink
 	var downloaded hash.Hash
 	if m.tdir != "" { // Only the editor uses a temporary copy owned by the master.
 		downloaded = sha256.New()
-		cmd.Stdout = io.MultiWriter(sink, downloaded)
+		output = io.MultiWriter(sink, downloaded)
 	}
 	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if cmdline, err := m.run_download(output, &stderr); err != nil {
 		if sink.err != nil {
 			return fmt.Errorf("failed to write the download to %s: %w", staged.Name(), sink.err)
 		}
-		m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(argv, " "), stderr.String())
+		m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(cmdline, " "), stderr.String())
 		return err
 	}
 	if in_place {
@@ -288,24 +385,22 @@ func (m *ControlMaster) Upload(suppress_output bool) error {
 	if !m.IsAlive() {
 		return fmt.Errorf("SSH master process died")
 	}
-	prefix := m.conn.cmd_prefix()
-	if !suppress_output {
-		prefix = m.conn.batch_cmd_prefix()
-	}
-	argv := append(prefix, m.conn.Hostname, "cat", ">", shlex.Quote(m.remote_path))
-	if !suppress_output {
-		fmt.Println(utils.SanitizeName(strings.Join(argv, " ")))
-	}
-	// The editor can save again during an upload. Remember the bytes SSH actually reads.
+	// The editor can save again during an upload. Remember the bytes that are actually read.
 	h.Reset()
-	cmd := m.conn.command(argv)
-	cmd.Stdin = io.TeeReader(f, h)
+	cmd, cleanup, err := m.upload_command(io.TeeReader(f, h), suppress_output)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if !suppress_output {
+		fmt.Println(utils.SanitizeName(strings.Join(cmd.Args, " ")))
+	}
 	// Even a failed upload may have overwritten part of the remote file.
 	m.last_synced = nil
 	if suppress_output {
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(argv, " "), string(out))
+			m.LastErrorLog = fmt.Sprintf("The command: %s failed\n%s", strings.Join(cmd.Args, " "), string(out))
 			return err
 		}
 	} else {
@@ -322,7 +417,7 @@ func (m *ControlMaster) Upload(suppress_output bool) error {
 // Mirrors Python's check_hostname_matches: strip the combined output, split on
 // lines, drop empty lines, and take the last non-empty line.
 func (m *ControlMaster) remote_hostname() string {
-	if m.conn.IsSSHKitten {
+	if !m.conn.uses_control_master() {
 		return ""
 	}
 	argv := append(m.conn.batch_cmd_prefix(), m.conn.Hostname, "hostname", "-f")

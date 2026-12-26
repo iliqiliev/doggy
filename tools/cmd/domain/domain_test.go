@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,6 +40,7 @@ func extend_deadline(conn any) {
 
 func init() {
 	idle_timeout = 10 * time.Millisecond
+	check_for_rc_hangup_every = 5 * time.Millisecond
 	process_info_delay = 5 * time.Millisecond
 	process_info_interval = 10 * time.Millisecond
 }
@@ -403,6 +405,21 @@ func TestDomainExitWhileDetached(t *testing.T) {
 	}
 	err := c.Request("kill", WindowArgs{uid}, nil)
 	expect_code(t, err, err_no_such_window)
+
+	// only the client that ended the program does not have to be told
+	other := d.connect()
+	own, _ := c.run("exec sleep 100")
+	others, _ := c.run("exec sleep 100")
+	if err := c.Request("kill", WindowArgs{own}, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the window to be removed", func() bool { return len(c.list()[0].Windows) == 1 })
+	if err := other.Request("kill", WindowArgs{others}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e := c.next_event(); !strings.HasPrefix(e, event_exited) || !strings.Contains(e, others) {
+		t.Fatalf("Unexpected event: %s", e)
+	}
 }
 
 //kitty:race
@@ -576,7 +593,7 @@ func TestDomainQueries(t *testing.T) {
 	// 5463=Tc 636f6c6f7273=colors 78=x
 	script := `stty raw -echo; echo ready; q() { printf "$1"; dd bs=1 count=$2 2>/dev/null | tr '\033' E; printf ":$3\r\n"; }; ` +
 		`q '\033[c' 1 attached; dd bs=1 count=1 2>/dev/null; echo got; while ! [ -e "$FLAG" ]; do sleep 0.01; done; ` +
-		`q '\033[c' 10 da1; q '\033[?996n' 9 scheme; q '\033]11;?\033\\' 25 bg; q '\033]4;7;?\033\\' 26 table; ` +
+		`q '\033P@kitty-cmd{"no_response":true}\033\\\033P@kitty-cmd{"cmd":"ls"}\033\\' ` + strconv.Itoa(len(rc_error_response(rc_error_no_kitty))) + ` rc; q '\033[c' 10 da1; q '\033[?996n' 9 scheme; q '\033]11;?\033\\' 25 bg; q '\033]4;7;?\033\\' 26 table; ` +
 		`q '\033P+q5463;636f6c6f7273;78\033\\' 46 caps; printf '\033]2;finished\033\\'; read x`
 	flag := filepath.Join(t.TempDir(), "flag")
 	uid, conn := c.run(script, func(a *NewWindowArgs) {
@@ -598,7 +615,7 @@ func TestDomainQueries(t *testing.T) {
 	conn, _ = c.attach(uid, func(a *AttachArgs) { a.Size = WindowSize{} })
 	state := read_until(t, conn, ":caps")
 	for _, want := range []string{
-		"E[?62;52;c:da1", "E[?997;1n:scheme", "E]11;rgb:ffff/0101/0202E\\:bg", "E]4;7;rgb:ffff/0101/0202E\\:table",
+		`EP@kitty-cmd{"ok":false,"error":"No kitty`, "E\\:rc", "E[?62;52;c:da1", "E[?997;1n:scheme", "E]11;rgb:ffff/0101/0202E\\:bg", "E]4;7;rgb:ffff/0101/0202E\\:table",
 		"EP1+r5463E\\EP1+r636f6c6f7273=323536E\\EP0+r78E\\:caps",
 	} {
 		if !strings.Contains(state, want) {
@@ -882,91 +899,6 @@ func TestDomainPrograms(t *testing.T) {
 	}
 }
 
-// Remote control connections go to whichever client controls the group
-//
-//kitty:race
-func TestDomainRemoteControl(t *testing.T) {
-	d := run_daemon(t)
-	fake_kitty := func(name string) (address string) {
-		s, err := net.Listen("unix", filepath.Join(filepath.Dir(d.address.Path), name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
-		go func() {
-			for {
-				c, err := s.Accept()
-				if err != nil {
-					return
-				}
-				data, _ := io.ReadAll(c)
-				_, _ = fmt.Fprintf(c, "%s got %s", name, data)
-				_ = c.Close()
-			}
-		}()
-		return "unix:" + s.Addr().String()
-	}
-	path := ""
-	send := func(msg string) string {
-		t.Helper()
-		c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = c.Close() }()
-		_ = c.SetDeadline(time.Now().Add(test_timeout))
-		// fails if there is nothing to forward to
-		_, _ = io.WriteString(c, msg)
-		_ = c.CloseWrite()
-		ans, _ := io.ReadAll(c)
-		return string(ans)
-	}
-	a := d.connect(func(h *HelloArgs) { h.ListenOn = fake_kitty("a") })
-	script := `echo "<$KITTY_LISTEN_ON|$KITTY_WINDOW_ID>"; exec sleep 100`
-	uid, conn := a.run(script, func(n *NewWindowArgs) {
-		n.Env, n.Size.Columns = append(n.Env, "KITTY_LISTEN_ON=unix:/not/used", "KITTY_WINDOW_ID=3"), 1000
-	})
-	out := read_until(t, conn, "|>")
-	path, _, _ = strings.Cut(strings.TrimPrefix(out, "<unix:"), "|")
-	if got := send("one"); got != "a got one" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	// not used unless asked for
-	_, conn = a.run(script, func(n *NewWindowArgs) {
-		n.Env = slices.DeleteFunc(n.Env, func(x string) bool { return strings.HasPrefix(x, listen_on_env_var+"=") })
-	})
-	read_until(t, conn, "<|")
-
-	b := d.connect(func(h *HelloArgs) { h.ListenOn = fake_kitty("b") })
-	b.attach(uid, func(x *AttachArgs) { x.TakeControl = true })
-	if got := send("two"); got != "b got two" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	_ = b.Close()
-	eventually(t, "control to be released", func() bool { return a.list()[0].ControlledBy == 0 })
-	if got := send("three"); got != "" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	// the socket is created again if it is removed and is removed when no longer needed
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	d.daemon.mu.Lock()
-	r := d.daemon.relays["s"]
-	d.daemon.mu.Unlock()
-	r.restore_socket()
-	a.attach(uid)
-	if got := send("four"); got != "a got four" {
-		t.Fatalf("Unexpected response: %#v", got)
-	}
-	if err := kill_windows(d.address, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err == nil {
-		t.Fatal("The socket was not removed")
-	}
-}
-
 // Programs can be given input and run in the directory of a process in another window
 func TestDomainStdinAndCwd(t *testing.T) {
 	d := run_daemon(t)
@@ -1115,6 +1047,8 @@ func TestDomainAddress(t *testing.T) {
 		"ssh://h": "ssh://h", "ssh://h/": "ssh://h", "ssh://u@h:022/a%20b": "ssh://u@h:22/a%20b", "ssh://a%40b;fingerprint=x@h/w/": "ssh://a%40b@h/w",
 		"ssh://u:p@h": "ssh://u%3Ap@h", "ssh://u@d@h": "ssh://u%40d@h", "ssh://[::1]:22/x": "ssh://[::1]:22/x",
 		`ssh://h/~é   -J "a b"  `: `ssh://h/~%C3%A9 -J "a b"`,
+		"podman://c":              "podman://c", "docker://u%3ag@a.b-c_1/a%20b/  --context x ": "docker://u%3Ag@a.b-c_1/a%20b --context x",
+		"distrobox://c/x --root": "distrobox://c/x --root", `exec:a%20b  sudo x "a b" `: `exec:a%20b sudo x "a b"`, "exec: x": "exec: x",
 	} {
 		if a, err := ParseAddress(spec); err != nil || a.String() != want {
 			t.Errorf("%#v was parsed as %v with error: %v", spec, a, err)
@@ -1124,6 +1058,8 @@ func TestDomainAddress(t *testing.T) {
 		"local", "x:y", "unix:", "unix:rel", "local:a\nb", "local:\xff", "unix:/" + strings.Repeat("a", 200), "local:" + strings.Repeat("a", 200),
 		"tcp://h:1", "ssh:h", "ssh://", "ssh:///x", "ssh://@h", "ssh://u@", "ssh://-h", "ssh://h:", "ssh://h:0", "ssh://h:65536", "ssh://h:x", "ssh://::1",
 		"ssh://[::1", "ssh://[::1]x", "ssh://h/%zz", "ssh://h/%0a", "ssh://h/%ff", `ssh://h -J "a`,
+		"podman:c", "podman://", "podman://-c", "podman://c:1", "podman://@c", "podman://c d\x01", "docker://a@b@", "distrobox://u@c", `docker://c "a`,
+		"exec:", "exec:x", `exec:x ""`, `exec:x "a`, "exec:%zz x", "exec:%0a x",
 	} {
 		if a, err := ParseAddress(spec); err == nil {
 			t.Errorf("%#v was not refused: %v", spec, a)
@@ -1135,6 +1071,28 @@ func TestDomainAddress(t *testing.T) {
 	a, b := Address{Scheme: "local"}, Address{Scheme: "local", Name: "b"}
 	if a.hash() == b.hash() || a.hash() != a.hash() {
 		t.Error("The hashes of addresses are incorrect")
+	}
+}
+
+// Containers can share the directory with the sockets with the computer they run on
+func TestDomainContainerId(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	missing := filepath.Join(a, "missing")
+	if q := container_id_for(a, []string{missing}); q != "" {
+		t.Errorf("Not in a container but the id is: %s", q)
+	}
+	markers := []string{missing, b}
+	if x, y := container_id_for(a, markers), container_id_for(b, markers); x == "" || x == y || x != container_id_for(a, markers) {
+		t.Errorf("The ids of containers are incorrect: %#v %#v", x, y)
+	}
+	address := Address{Scheme: "local"}
+	orig := container_id
+	defer func() { container_id = orig }()
+	container_id = func() string { return "" }
+	outside := address.hash()
+	container_id = func() string { return "x" }
+	if outside == address.hash() {
+		t.Error("The domain in a container is the same as the one outside it")
 	}
 }
 

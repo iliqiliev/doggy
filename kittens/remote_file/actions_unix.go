@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
+
+	"github.com/kovidgoyal/kitty/tools/cmd/domain"
 
 	"golang.org/x/sys/unix"
 )
@@ -75,4 +78,9 @@ func can_replace(existing, staged *os.File) (bool, error) {
 		return false, nil
 	}
 	return preserved_by_replacing(existing, staged)
+}
+
+// shell_in_domain returns the command that runs a shell in the domain
+func shell_in_domain(address string) (*exec.Cmd, error) {
+	return domain.ShellCommandFor(address)
 }

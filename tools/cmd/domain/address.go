@@ -11,9 +11,11 @@ import (
 	net_url "net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/kovidgoyal/kitty/tools/utils"
@@ -30,13 +32,21 @@ var _ = fmt.Print
 //	ssh://user@host:port/name options
 //	                       the daemon local:name on another computer. Only the host is required,
 //	                       the options are those of the ssh program.
+//	podman://user@container/name options
+//	docker://user@container/name options
+//	                       the daemon local:name in a container. Only the container is required,
+//	                       the options are those that podman and docker have before the exec command.
+//	distrobox://container/name options
+//	                       the same, using the distrobox enter command and its options
+//	exec:name command      the daemon local:name wherever command, when followed by sh, runs a shell
 type Address struct {
 	Scheme string
-	// For local and ssh
+	// For all but unix
 	Name string
 	// For unix, the path of the socket, starts with @ for an abstract socket
 	Path string
-	// For ssh, all but the host can be empty. The options are as typed, to be split like a shell does.
+	// For ssh and containers, all but the host can be empty. For exec the options are the command.
+	// The options are as typed, to be split like a shell does.
 	User, Host, Port, Options string
 }
 
@@ -44,11 +54,15 @@ func (a Address) String() string {
 	switch a.Scheme {
 	case "unix":
 		return "unix:" + a.Path
-	case "ssh":
-		return a.ssh_url()
+	case "ssh", "podman", "docker", "distrobox":
+		return a.url()
+	case "exec":
+		return "exec:" + percent_encode(a.Name) + " " + a.Options
 	}
 	return a.Scheme + ":" + a.Name
 }
+
+const address_prefixes = "local:, unix:, ssh:, podman:, docker:, distrobox: or exec:"
 
 const max_name_length = 128
 
@@ -71,7 +85,7 @@ func ParseAddress(spec string) (ans Address, err error) {
 	}
 	scheme, rest, found := strings.Cut(spec, ":")
 	if !found {
-		return ans, fmt.Errorf("%#v is not a valid address for a domain, it must start with local:, unix: or ssh:", spec)
+		return ans, fmt.Errorf("%#v is not a valid address for a domain, it must start with %s", spec, address_prefixes)
 	}
 	ans.Scheme = scheme
 	switch scheme {
@@ -97,15 +111,24 @@ func ParseAddress(spec string) (ans Address, err error) {
 		return ans, check_socket_path(ans.Path)
 	case "ssh":
 		return parse_ssh_address(spec)
+	case "podman", "docker", "distrobox":
+		return parse_container_address(scheme, spec)
+	case "exec":
+		return parse_exec_address(spec)
 	case "tcp":
 		return ans, fmt.Errorf("Domains using %s are not supported yet: %s", scheme, spec)
 	}
 	return ans, fmt.Errorf("Unknown type of domain: %#v in the address: %s", scheme, spec)
 }
 
-func (a Address) is_remote() bool { return a.Scheme == "ssh" }
+// Whether the domain is on another computer or in a container, so that it is reached using a connector
+func (a Address) is_remote() bool { return a.Scheme == "ssh" || a.Scheme == "exec" || a.is_container() }
 
-// Encodes everything that can be encoded, must match parse_ssh_domain_address() in options/utils.py
+func (a Address) is_container() bool {
+	return a.Scheme == "podman" || a.Scheme == "docker" || a.Scheme == "distrobox"
+}
+
+// Encodes everything that can be encoded, must match quote() in options/utils.py
 func percent_encode(x string) string {
 	b := strings.Builder{}
 	for _, ch := range []byte(x) {
@@ -118,9 +141,9 @@ func percent_encode(x string) string {
 	return b.String()
 }
 
-func (a Address) ssh_url() string {
+func (a Address) url() string {
 	b := strings.Builder{}
-	b.WriteString("ssh://")
+	b.WriteString(a.Scheme + "://")
 	if a.User != "" {
 		b.WriteString(percent_encode(a.User) + "@")
 	}
@@ -141,12 +164,82 @@ func (a Address) ssh_url() string {
 	return b.String()
 }
 
+func has_invalid_characters(spec string) bool {
+	return strings.ContainsFunc(spec, func(r rune) bool { return r < ' ' || (r >= 0x7f && r < 0xa0) || r == utf8_error })
+}
+
+var container_name_pattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+func parse_container_address(scheme, spec string) (ans Address, err error) {
+	fail := func(reason string) (Address, error) {
+		return Address{}, fmt.Errorf("%#v is not a valid address for a domain, %s", spec, reason)
+	}
+	if has_invalid_characters(spec) {
+		return fail("it has control characters or invalid UTF-8")
+	}
+	url, options, _ := strings.Cut(spec, " ")
+	ans.Scheme, ans.Options = scheme, strings.Trim(options, " ")
+	if _, err := shlex.Split(ans.Options); err != nil {
+		return fail("its options are invalid: " + err.Error())
+	}
+	rest, found := strings.CutPrefix(url, scheme+"://")
+	if !found {
+		return fail("it must start with " + scheme + "://")
+	}
+	authority, name, _ := strings.Cut(rest, "/")
+	if ans.Name, err = net_url.PathUnescape(strings.TrimSuffix(name, "/")); err != nil {
+		return fail(err.Error())
+	}
+	ans.Host = authority
+	if i := strings.LastIndexByte(authority, '@'); i > -1 {
+		ans.Host = authority[i+1:]
+		if ans.User, err = net_url.PathUnescape(authority[:i]); err != nil {
+			return fail(err.Error())
+		}
+		if ans.User == "" {
+			return fail("the name of the user is empty")
+		}
+		if scheme == "distrobox" {
+			return fail("distrobox does not allow specifying the user")
+		}
+	}
+	if !container_name_pattern.MatchString(ans.Host) {
+		return fail("the name of the container is missing or invalid")
+	}
+	for _, x := range []string{ans.User, ans.Name} {
+		if err = check_name("user or domain", x); err != nil {
+			return Address{}, err
+		}
+	}
+	return ans, nil
+}
+
+func parse_exec_address(spec string) (ans Address, err error) {
+	fail := func(reason string) (Address, error) {
+		return Address{}, fmt.Errorf("%#v is not a valid address for a domain, %s", spec, reason)
+	}
+	if has_invalid_characters(spec) {
+		return fail("it has control characters or invalid UTF-8")
+	}
+	name, command, _ := strings.Cut(strings.TrimPrefix(spec, "exec:"), " ")
+	ans.Scheme, ans.Options = "exec", strings.Trim(command, " ")
+	if words, err := shlex.Split(ans.Options); err != nil {
+		return fail("its command is invalid: " + err.Error())
+	} else if len(words) == 0 || words[0] == "" {
+		return fail("it has no command, it must be of the form exec:name command")
+	}
+	if ans.Name, err = net_url.PathUnescape(name); err != nil {
+		return fail(err.Error())
+	}
+	return ans, check_name("domain", ans.Name)
+}
+
 // Everything that OpenSSH accepts, and in addition IPv6 addresses in brackets, the name of the domain and options
 func parse_ssh_address(spec string) (ans Address, err error) {
 	fail := func(reason string) (Address, error) {
 		return Address{}, fmt.Errorf("%#v is not a valid address for a domain, %s", spec, reason)
 	}
-	if strings.ContainsFunc(spec, func(r rune) bool { return r < ' ' || (r >= 0x7f && r < 0xa0) || r == utf8_error }) {
+	if has_invalid_characters(spec) {
 		return fail("it has control characters or invalid UTF-8")
 	}
 	url, options, _ := strings.Cut(spec, " ")
@@ -244,8 +337,34 @@ func sockets_dir() (string, error) {
 	return ans, nil
 }
 
+// Files that exist only inside containers
+var container_markers = []string{"/run/.containerenv", "/.dockerenv"}
+
+// Identifies the container this process is running in, empty if it is not in
+// one. Containers, for example, those of distrobox, can share the home directory,
+// machine id, host name and process ids with the computer they run on. They always have
+// a root directory of their own. It changes when the container is restarted,
+// which is fine, as that ends the daemons in it.
+var container_id = sync.OnceValue(func() string {
+	return container_id_for("/", container_markers)
+})
+
+func container_id_for(root string, markers []string) string {
+	for _, path := range markers {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		if st, err := os.Stat(root); err == nil {
+			if s, ok := st.Sys().(*syscall.Stat_t); ok {
+				return fmt.Sprintf("%d:%d", s.Dev, s.Ino)
+			}
+		}
+	}
+	return ""
+}
+
 // Identifies the domain on this computer. The home directory can be shared by
-// several computers, each of which has its own domains. Hashing also keeps
+// several computers and containers, each of which has its own domains. Hashing also keeps
 // paths short and allows any name.
 func (a Address) hash() string {
 	mid, err := machine_id.MachineId()
@@ -254,17 +373,20 @@ func (a Address) hash() string {
 			mid = "unknown"
 		}
 	}
+	if c := container_id(); c != "" {
+		mid += "\x00" + c
+	}
 	h := sha256.Sum256([]byte(mid + "\x00" + a.String()))
 	return hex.EncodeToString(h[:8])
 }
 
 // The path of the socket of the domain
 func (a Address) socket_path() (string, error) {
-	switch a.Scheme {
-	case "unix":
+	if a.is_remote() {
+		return "", fmt.Errorf("The domain %s is on another computer or in a container", a)
+	}
+	if a.Scheme == "unix" {
 		return a.Path, nil
-	case "ssh":
-		return "", fmt.Errorf("The domain %s is on another computer", a)
 	}
 	dir, err := sockets_dir()
 	if err != nil {

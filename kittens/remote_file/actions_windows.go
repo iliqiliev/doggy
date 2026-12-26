@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 )
@@ -48,4 +49,9 @@ func remove_on_signal(path string) (cancel func()) {
 // Windows, so existing files are always written in place.
 func can_replace(existing, staged *os.File) (bool, error) {
 	return false, nil
+}
+
+// shell_in_domain fails, domains are not supported on Windows
+func shell_in_domain(address string) (*exec.Cmd, error) {
+	return nil, fmt.Errorf("cannot open files in the domain %s, domains are not supported on Windows", address)
 }

@@ -129,7 +129,8 @@ Detailed list of changes
   when kitty quits or is updated, using :option:`launch --domain`. Use
   :ac:`connect_domain` or :ref:`kitty +connect <domain_connect_cli>` to get their
   windows back, arranged as they were. Domains can be on :ref:`other computers
-  <domain_ssh>`, using ssh, can be used in session files with the new ``domain``
+  <domain_ssh>`, using ssh, or in :ref:`containers <domain_containers>`, using
+  podman, docker, distrobox or any other command. They can be used in session files with the new ``domain``
   keyword and can be :ref:`viewed read-only <domain_read_only>` by other kitty
   instances. Use :code:`kitten domain` to list them (:iss:`11109`)
 
@@ -350,6 +351,13 @@ Detailed list of changes
   window is resized or the font size changes: they now move with the text they
   are placed in and remain in the same cells. Also fix various bugs with images,
   Unicode placeholders and indentation on resize (:iss:`9285`)
+
+- Transfer kitten: Do not allow encrypted data for
+  :opt:`file_transfer_confirmation_bypass` to be used more than once
+
+- Fix closing a tab switching to a tab from another session instead of one from
+  the same session when using :opt:`tab_bar_filter` with ``session:.``
+  (:pull:`11241`)
 
 0.51.1 [2026-11-23]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

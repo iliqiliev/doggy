@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +107,9 @@ func TestDownloadStallTimeout(t *testing.T) {
 }
 
 func TestProcessDirectoryViaParentOfSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows applies .. in paths before following links")
+	}
 	orig := opts
 	defer func() { opts = orig }()
 	opts = &Options{Stdin: "no"}
@@ -148,7 +152,7 @@ func TestAbsolutePathIsNotCleaned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if expected := cwd + "/link/../a.png"; actual != expected {
+	if expected := cwd + string(filepath.Separator) + "link/../a.png"; actual != expected {
 		t.Fatalf("%s != %s", expected, actual)
 	}
 }

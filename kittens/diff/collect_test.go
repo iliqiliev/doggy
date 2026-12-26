@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -187,6 +188,9 @@ func TestDiffCollectSymlinks(t *testing.T) {
 }
 
 func TestDiffRemoteNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The fake ssh is a POSIX shell script")
+	}
 	init_caches()
 	conf = NewConfig()
 	defer func() { conf = nil }()

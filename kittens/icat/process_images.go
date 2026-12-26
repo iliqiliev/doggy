@@ -79,7 +79,7 @@ func process_dirs(args ...string) (results []input_arg, err error) {
 					return nil, &fs.PathError{Op: "Stat", Path: arg, Err: err}
 				}
 				if s.IsDir() {
-					if results, err = add_images_in_dir(results, arg, strings.TrimRight(arg, utils.Sep)+utils.Sep); err != nil {
+					if results, err = add_images_in_dir(results, arg, strings.TrimRight(arg, utils.Sep+"/")+utils.Sep); err != nil {
 						return nil, err
 					}
 				} else {

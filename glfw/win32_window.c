@@ -569,6 +569,26 @@ on_get_min_max_info(const _GLFWwindow *window, MINMAXINFO *mmi) {
     }
 }
 
+// Snaps the size being dragged to whole steps of the size increments, from the
+// size the window has, as window managers do on X11. Returns whether it applied.
+static bool
+snap_to_size_increments(const _GLFWwindow *window, WPARAM edge, RECT *r) {
+    if (window->widthincr <= 0 || window->heightincr <= 0 || window->win32.maximized || window->win32.fullscreen.active) return false;
+    const RECT f = frame_rect(window, window_dpi(window));
+    const int fw = f.right - f.left, fh = f.bottom - f.top;
+    const int base_w = window->win32.width % window->widthincr, base_h = window->win32.height % window->heightincr;
+    const int w = MAX(r->right - r->left - fw - base_w, 0), h = MAX(r->bottom - r->top - fh - base_h, 0);
+    int sw = base_w + w - w % window->widthincr + fw, sh = base_h + h - h % window->heightincr + fh;
+    // not below the minimum size, which Windows has already applied
+    while (window->minwidth != GLFW_DONT_CARE && sw - fw < window->minwidth) sw += window->widthincr;
+    while (window->minheight != GLFW_DONT_CARE && sh - fh < window->minheight) sh += window->heightincr;
+    if (edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT) r->left = r->right - sw;
+    else r->right = r->left + sw;
+    if (edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT) r->top = r->bottom - sh;
+    else r->bottom = r->top + sh;
+    return true;
+}
+
 static LRESULT CALLBACK
 window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     _GLFWwindow *window = (_GLFWwindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -641,6 +661,7 @@ window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 window->win32.live_resize_in_progress = true;
                 _glfwInputLiveResize(window, true);
             }
+            if (snap_to_size_increments(window, wparam, (RECT *)lparam)) return TRUE;
             break;
         case WM_SIZE: on_resize(window, wparam, LOWORD(lparam), HIWORD(lparam)); return 0;
         case WM_MOVE: _glfwInputWindowPos(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)); return 0;
@@ -834,7 +855,9 @@ void
 _glfwPlatformSetWindowAspectRatio(_GLFWwindow *window UNUSED, int numer UNUSED, int denom UNUSED) {}
 
 void
-_glfwPlatformSetWindowSizeIncrements(_GLFWwindow *window UNUSED, int widthincr UNUSED, int heightincr UNUSED) {}
+_glfwPlatformSetWindowSizeIncrements(_GLFWwindow *window UNUSED, int widthincr UNUSED, int heightincr UNUSED) {
+    // Applied in WM_SIZING, the next time the window is resized
+}
 
 void
 _glfwPlatformGetFramebufferSize(_GLFWwindow *window, int *width, int *height) {

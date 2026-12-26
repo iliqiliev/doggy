@@ -31,6 +31,7 @@
 
 #include "internal.h"
 #include <ctype.h>
+#include <limits.h>
 #include <shellapi.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,8 +178,10 @@ get_available_mime_types(GLFWclipboardwritedatafun write_data, void *object) {
 }
 
 static void
-write_text(const WCHAR *text, GLFWclipboardwritedatafun write_data, void *object) {
-    char *utf8 = _glfwUTF8FromWide(text, -1);
+write_text(const WCHAR *text, size_t max_length, GLFWclipboardwritedatafun write_data, void *object) {
+    // Up to the end of the memory, as other applications might not end the text with a null
+    const size_t length = wcsnlen(text, max_length);
+    char *utf8 = _glfwUTF8FromWide(text, (int)(length < INT_MAX ? length : INT_MAX));
     if (!utf8) return;
     size_t n = 0;
     for (const char *p = utf8; *p; p++) {
@@ -248,7 +251,7 @@ _glfwPlatformGetClipboard(GLFWClipboardType clipboard_type, const char *mime_typ
             else {
                 const void *data = GlobalLock(handle);
                 if (data) {
-                    if (format == CF_UNICODETEXT) write_text(data, write_data, object);
+                    if (format == CF_UNICODETEXT) write_text(data, GlobalSize(handle) / sizeof(WCHAR), write_data, object);
                     else write_data(object, data, GlobalSize(handle));
                     GlobalUnlock(handle);
                 }

@@ -13,11 +13,12 @@
 #   lib/kitty/               kitty's Python code, modules, ConPTY, Mesa and shaders
 #   etc/fonts/               the configuration of fontconfig, found from its DLL
 #
-# Then compiles the shaders and the Python code by running kitty.exe in Wine,
-# unless --skip-shaders is given, and packs the bundle into
+# Then finishes it: compiles the shaders and the Python code by running
+# kitty.exe in Wine, unless --skip-shaders is given, and packs the bundle into
 # build/windows/kitty.tar.xz. Run it after
-# make -C windows fast_data_types modules launcher slangc, and for kitten,
-# go-code and kitten, which needs the bundle to generate its Go code
+# make -C windows fast_data_types modules launcher slangc. kitten needs the
+# bundle to generate its Go code, so to include it, lay out the bundle with
+# --no-finish, run make -C windows go-code kitten and finish it with --finish.
 
 import glob
 import lzma
@@ -66,7 +67,15 @@ def kitty_ignore(parent: str, entries: list[str]) -> list[str]:
 
 
 def main() -> None:
-    skip_shaders = '--skip-shaders' in sys.argv
+    args = sys.argv[1:]
+    if '--finish' not in args:
+        lay_out()
+        if '--no-finish' in args:
+            return
+    finish(skip_shaders='--skip-shaders' in args)
+
+
+def lay_out() -> None:
     shutil.rmtree(dest, ignore_errors=True)
     bindir, libdir = os.path.join(dest, 'bin'), os.path.join(dest, 'lib', 'kitty')
     os.makedirs(bindir)
@@ -99,12 +108,6 @@ def main() -> None:
         shutil.copy2(x, bindir)
     for x in SLANG_DLLS:
         shutil.copy2(os.path.join(build, 'slang', x), bindir)
-    # Go, without DLLs of its own
-    kitten = os.path.join(build, 'kitten.exe')
-    if os.path.exists(kitten):
-        shutil.copy2(kitten, bindir)
-    else:
-        print('kitten.exe was not built, the features of kitty that need it are not available', file=sys.stderr)
     # Python
     pydir = os.path.join(sysroot, 'lib', f'python{PYVER}')
 
@@ -135,10 +138,32 @@ def main() -> None:
         f.write(conf.replace(local_appdata, ''))
     shutil.copy2(os.path.join(src, 'windows', '55-kitty-windows.conf'), os.path.join(dest, 'etc', 'fonts', 'conf.d'))
     print(f'Put kitty, with {num} DLLs, into {dest}')
+
+
+def finish(skip_shaders: bool) -> None:
+    if not os.path.isdir(dest):
+        raise SystemExit(f'There is no bundle in {dest} to finish, run bundle.py without --finish')
+    bindir, libdir = os.path.join(dest, 'bin'), os.path.join(dest, 'lib', 'kitty')
+    # Go, without DLLs of its own
+    kitten = os.path.join(build, 'kitten.exe')
+    if os.path.exists(kitten):
+        shutil.copy2(kitten, bindir)
+    else:
+        print('kitten.exe was not built, the features of kitty that need it are not available', file=sys.stderr)
+    # Running kitty, such as to generate the Go code of kitten, writes bytecode,
+    # which compile_python() would keep, there is none in a new bundle
+    remove_bytecode_caches(dest)
     if not skip_shaders:
         compile_shaders(libdir)
         compile_python(libdir)
     pack_bundle()
+
+
+def remove_bytecode_caches(top: str) -> None:
+    for root, dirs, files in os.walk(top):
+        if '__pycache__' in dirs:
+            shutil.rmtree(os.path.join(root, '__pycache__'))
+            dirs.remove('__pycache__')
 
 
 def compile_shaders(libdir: str) -> None:

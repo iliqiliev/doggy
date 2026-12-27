@@ -69,15 +69,15 @@ jobs:
           - name: Build kitty
             run: make -C windows -j"$(nproc)" fast_data_types modules launcher slangc
 
-          - name: Bundle kitty, compiling its shaders in Wine
-            run: python3 windows/bundle.py
+          - name: Lay out the bundle, to run kitty in Wine
+            run: python3 windows/bundle.py --no-finish
 
           - name: Build kitten, generating its Go code in Wine
             run: make -C windows go-code kitten
 
-          - name: Bundle kitty with kitten
+          - name: Finish the bundle with kitten, compiling the shaders and the Python code in Wine
             run: |
-                python3 windows/bundle.py
+                python3 windows/bundle.py --finish
                 version=$(python3 -c 'import setup; print(".".join(map(str, setup.version)))')
                 if [[ "$GITHUB_REF" == refs/tags/windows-v* ]]; then
                     # Releases are versioned as the version of kitty the code is
@@ -114,9 +114,14 @@ jobs:
               if-no-files-found: error
 
     test:
-        name: Test on Windows
+        name: ${{ matrix.tests }} tests on Windows
         needs: build
         runs-on: windows-latest
+        strategy:
+            # The Python and the Go tests run at the same time, on two runners
+            fail-fast: false
+            matrix:
+                tests: [Python, Go]
         steps:
           - name: Download the bundle
             uses: actions/download-artifact@v8.0.2
@@ -171,6 +176,7 @@ jobs:
                 }
 
           - name: Run the Python tests
+            if: matrix.tests == 'Python'
             shell: pwsh
             run: |
                 Set-Location src
@@ -178,21 +184,21 @@ jobs:
                 if ($LASTEXITCODE) { throw "The tests failed" }
 
           - name: Install Go
-            if: ${{ !cancelled() }}
+            if: matrix.tests == 'Go'
             uses: actions/setup-go@v7.1.0
             with:
               go-version-file: src/go.mod
               cache-dependency-path: src/go.sum
 
           - name: Download the generated Go code
-            if: ${{ !cancelled() }}
+            if: matrix.tests == 'Go'
             uses: actions/download-artifact@v8.0.2
             with:
               name: go-generated
               path: go-generated
 
           - name: Run the Go tests
-            if: ${{ !cancelled() }}
+            if: matrix.tests == 'Go'
             shell: pwsh
             env:
               GOEXPERIMENT: simd

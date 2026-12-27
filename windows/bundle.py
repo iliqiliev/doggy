@@ -219,6 +219,9 @@ def compile_python(libdir: str) -> None:
             if f.endswith('.py') and f + 'c' in files:
                 os.remove(os.path.join(root, f))
                 num += 1
+    # Python wrote bytecode of the modules it imported to compile the others,
+    # which is not used without their sources
+    remove_bytecode_caches(stdlib)
     print(f'Compiled the Python code, {num} modules of the standard library are now only bytecode')
 
 
